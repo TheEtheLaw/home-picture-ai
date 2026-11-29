@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.0.9
+
+- Reads a TV is waiting on are served one after the other, the one waiting longest first. A film started partway in
+  reads its start, its index at the end and where it plays all at once, and the download jumped between them without
+  reading any of them (seven jumps in 15 seconds), while the app spun the Pi's processor.
+- A connection opened for a waiting TV reads at least 4 MB before it goes anywhere else.
+- A read the TV gave up on (it hung up) stops waiting at once. It used to wait up to a minute and keep the download there.
+- After the source refuses, it's tried again as soon as a TV asks for the file or waits on a part, not after the whole
+  pause (5 seconds, growing to 2 minutes).
+- The log says when a TV waited 5 seconds or more for a part, gave up waiting, or hung up.
+
 ## 1.0.8
 
 - `GET /rec?all=1` lists every recording on the drive (its name and size, oldest first), so the ad AI can be tuned on

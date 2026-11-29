@@ -21,6 +21,7 @@ import http.server
 import json
 import os
 import re
+import select
 import signal
 import socket
 import subprocess
@@ -31,7 +32,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = '1.0.8'
+VERSION = '1.0.9'
 PORT = 8766
 LABEL = 'HOMEMEDIA'
 TEST_ROOT = os.environ.get('HOME_MEDIA_TEST_ROOT')  # (tests off the Pi) a folder instead of the drive
@@ -43,6 +44,8 @@ CHUNK = 1 << 20            # the drive keeps track of what's in a mebibyte at a 
 SPANS = 32                 # (1.0.6) at most this many parts in a file's list entry
 BLOCK = 256 << 10          # read and written in quarter mebibytes
 AHEAD = 32 << 20           # a part wanted this close ahead of the download comes soon enough: no jump
+STAY = 4 << 20             # (1.0.9) a connection opened for a TV waiting reads this much before it jumps again
+LONG_WAIT = 5              # (1.0.9) a TV waiting this long (seconds) for a part is said in the log
 KEEP_FREE = int(os.environ.get('HOME_MEDIA_KEEP_FREE', 50 << 30))  # kept free on the drive (oldest unused go first)
 MIN_DRIVE = 100 << 30      # never formats anything smaller (a stray USB stick)
 WAIT = 60                  # a TV waits this long for a part before its connection ends (it asks again)
@@ -345,7 +348,13 @@ class Item:
         self.headers = {}
         self.state = 'complete' if self.complete() else 'waiting for its link'
         self.rate = 0.0
-        self.want = -1
+        # (1.0.9) The TVs' reads waiting for a part that isn't in: each its own (where, since when). One "want" before
+        # (the last read to wake set it): two reads waiting at once woke each other without end, the part wanted
+        # flipped between them, and the download jumped back and forth without reading either (Nov 29: seven jumps in
+        # 15 s when a film was picked 89% of the way in).
+        self.wants = {}
+        self.said_wait = 0.0
+        self.poke = threading.Event()  # (1.0.9) news for a download resting after the source refused: a link, a TV waiting
         self.readers = 0
         self.cond = threading.Condition()
         self.thread = None
@@ -436,10 +445,9 @@ class Item:
         that isn't in, else the first one that isn't; None once it's all in."""
         if not self.size:
             return 0
-        if self.want >= 0:
-            c = self.want // CHUNK
-            if c < len(self.done) and not self.done[c]:
-                return c * CHUNK
+        w = self.first_want()
+        if w is not None:
+            return w // CHUNK * CHUNK
         start = 0 if at is None else at // CHUNK
         for c in range(start, len(self.done)):
             if not self.done[c]:
@@ -449,15 +457,32 @@ class Item:
                 return c * CHUNK
         return None
 
+    def first_want(self, off=None):
+        """(1.0.9) The part the read waiting longest wants (where), of those not in yet; given where a connection is
+        ({@code off}), only one it won't reach soon. None if no TV is waiting."""
+        with self.cond:
+            best = None
+            for at, since in self.wants.values():
+                c = at // CHUNK
+                if self.size and (c >= len(self.done) or self.done[c]):
+                    continue
+                if off is not None and off <= at < off + AHEAD:
+                    continue
+                if best is None or since < best[1]:
+                    best = (at, since)
+            return None if best is None else best[0]
+
     def jump_wanted(self, off):
-        """A TV is waiting for a part this connection won't reach soon: start over there."""
-        w = self.want
-        if w < 0 or not self.size:
-            return False
-        c = w // CHUNK
-        if c >= len(self.done) or self.done[c]:
-            return False
-        return not (off <= w < off + AHEAD)
+        """A TV is waiting for a part this connection won't reach soon: start over there (the one waiting longest)."""
+        return bool(self.size) and self.first_want(off) is not None
+
+    def rest(self, secs):
+        """(1.0.9) A pause before the source is tried again, cut short by news (a fresh link, a TV waiting), but a
+        second at least: a source that refused isn't asked again in a burst."""
+        self.poke.clear()
+        time.sleep(min(1.0, secs))
+        if secs > 1 and not self.poke.is_set():
+            self.poke.wait(secs - 1)
 
     # -- the download (one connection at a time) --
 
@@ -470,6 +495,7 @@ class Item:
                 self.save(True)
                 return  # (watched: nothing more of it is needed; a TV asking for it again starts it again)
             with self.cond:
+                wanted = self.first_want()
                 pos = self.next_pos(at)
                 if pos is None:
                     self.state = 'complete'
@@ -494,7 +520,8 @@ class Item:
                 continue
             self.state = 'downloading'
             try:
-                at = self.fetch(url, headers, pos)
+                # (1.0.9) Opened for a TV waiting: it reads STAY before it goes anywhere else.
+                at = self.fetch(url, headers, pos, STAY if wanted is not None and pos == wanted // CHUNK * CHUNK else 0)
                 backoff = 5
             except urllib.error.HTTPError as e:
                 if e.code in (401, 403, 404, 410):
@@ -504,17 +531,19 @@ class Item:
                     say('%s: its link no longer works (%d): waiting for a new one' % (self.name, e.code))
                 else:
                     say('%s: the source said %d; again in %d s' % (self.name, e.code, backoff))
-                    time.sleep(backoff)
+                    self.rest(backoff)
                     backoff = min(backoff * 2, 120)
             except Gone:
                 return
             except Exception as e:
                 say('%s: the connection broke (%s); again in %d s' % (self.name, type(e).__name__, backoff))
-                time.sleep(backoff)
+                self.rest(backoff)
                 backoff = min(backoff * 2, 120)
 
-    def fetch(self, url, headers, pos):
-        """One connection from {@code pos}, written in as it comes; returns where it stopped."""
+    def fetch(self, url, headers, pos, stay=0):
+        """One connection from {@code pos}, written in as it comes; returns where it stopped (None: a jump). (1.0.9) One
+        opened for a TV waiting reads {@code stay} before it jumps again, so parts wanted far apart at the same time are
+        read one after the other, the one waiting longest first."""
         h = dict(headers)
         h.setdefault('User-Agent', 'HomeMedia/' + VERSION)
         if pos > 0 or not self.size:
@@ -552,8 +581,9 @@ class Item:
                         break
                     if self.done[c] and self.ranges:
                         return off  # this part is in already: go on from the next that isn't
-                    if self.ranges and self.jump_wanted(off):
-                        say('%s: a jump to %s: the download goes there first' % (self.name, size_text(self.want)))
+                    if self.ranges and off - start >= stay and self.jump_wanted(off):
+                        w = self.first_want(off)
+                        say('%s: a jump to %s: the download goes there first' % (self.name, size_text(w if w is not None else off)))
                         return None
                     if self.dropped or self.watched:
                         return off
@@ -602,36 +632,63 @@ class Item:
 
     # -- the TVs reading it --
 
-    def wait_for(self, off):
-        """Until the part holding {@code off} is in (a TV waiting: the download goes there first if it must)."""
-        deadline = time.time() + WAIT
+    def wait_for(self, off, alive=None):
+        """Until the part holding {@code off} is in (a TV waiting: the download goes there first if it must). (1.0.9) The
+        read is noted with when it began, and the download told once (not on every wake: two reads waiting woke each
+        other without end); {@code alive} says the TV is still there, so a read it gave up on stops waiting at once."""
+        c = off // CHUNK
         with self.cond:
-            while True:
-                if self.gone:
-                    raise Gone()
-                c = off // CHUNK
-                if self.size and c < len(self.done) and self.done[c]:
-                    if self.want == off:
-                        self.want = -1
-                    return
-                self.want = off
-                self.cond.notify_all()
-                left = deadline - time.time()
-                if left <= 0:
-                    raise TimeoutError()
-                self.cond.wait(min(1.0, left))
+            if self.size and c < len(self.done) and self.done[c]:
+                return
+        t0 = time.time()
+        why = None
+        try:
+            self.wait(off, alive, lambda: self.size and c < len(self.done) and self.done[c])
+        except TimeoutError:
+            why = 'a TV waited a minute for %s: it asks again' % size_text(off)
+            raise
+        except BrokenPipeError:
+            why = 'a TV stopped waiting for %s after %d s (it hung up)' % (size_text(off), time.time() - t0)
+            raise
+        except Gone:
+            why = ''
+            raise
+        finally:
+            took = time.time() - t0
+            if why is None and took >= LONG_WAIT:
+                why = 'a TV waited %d s for %s' % (took, size_text(off))
+            if why and time.time() - self.said_wait >= 10:  # said once in 10 s at most
+                self.said_wait = time.time()
+                say('%s: %s' % (self.name, why))
 
-    def wait_size(self):
-        deadline = time.time() + WAIT
+    def wait_size(self, alive=None):
         with self.cond:
-            while not self.size:
-                if self.gone:
-                    raise Gone()
-                left = deadline - time.time()
-                if left <= 0:
-                    raise TimeoutError()
-                self.want = 0
-                self.cond.wait(min(1.0, left))
+            if self.size:
+                return
+        self.wait(0, alive, lambda: self.size)
+
+    def wait(self, off, alive, ready):
+        """(1.0.9) A read waiting at {@code off} until {@code ready()}: noted for the download, a minute at most."""
+        deadline = time.time() + WAIT
+        token = object()
+        with self.cond:
+            try:
+                self.wants[token] = (off, time.time())
+                self.cond.notify_all()  # the download hears of it at once (once: not on every wake)
+                self.poke.set()
+                while True:
+                    if self.gone:
+                        raise Gone()
+                    if ready():
+                        return
+                    left = deadline - time.time()
+                    if left <= 0:
+                        raise TimeoutError()
+                    if alive is not None and not alive():
+                        raise BrokenPipeError()
+                    self.cond.wait(min(1.0, left))
+            finally:
+                self.wants.pop(token, None)
 
     def start(self):
         if self.thread and self.thread.is_alive():
@@ -648,6 +705,7 @@ class Item:
         with self.cond:
             self.gone = True
             self.cond.notify_all()
+        self.poke.set()
         for p in (self.data(), self.meta_path()):
             try:
                 os.remove(p)
@@ -718,6 +776,7 @@ def get(body):
         if it.state in ('waiting for its link', 'not wanted'):
             it.state = 'starting'  # its fresh link: the download picks it up at once
         it.cond.notify_all()
+    it.poke.set()
     it.start()
     it.save_soon()
     return it.summary()
@@ -1115,8 +1174,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         it.readers += 1
         try:
             try:
-                it.wait_size()
-            except (TimeoutError, Gone):
+                it.wait_size(self.client_alive)
+            except (TimeoutError, Gone, BrokenPipeError):
                 return self.answer(504, {'error': 'the file hasn\'t started coming in'})
             size = it.size
             start, end = 0, size - 1
@@ -1151,7 +1210,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             try:
                 off = start
                 while off <= end:
-                    it.wait_for(off)
+                    it.wait_for(off, self.client_alive)
                     c_end = min(((off // CHUNK) + 1) * CHUNK, end + 1)
                     while off < c_end:
                         b = os.pread(fd, min(BLOCK, c_end - off), off)
@@ -1168,8 +1227,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
             say('%s: playing stopped (%s)' % (it.name, type(e).__name__))
         finally:
             it.readers -= 1
-            if it.want >= 0 and it.readers == 0:
-                it.want = -1
+
+    def client_alive(self):
+        """(1.0.9) The TV is still there. A TV that gave up on a read hangs up; a read waiting for a part not in yet
+        went on waiting for it (a minute at most), and kept the download going there."""
+        try:
+            r, _, _ = select.select([self.connection], [], [], 0)
+            if not r:
+                return True
+            return self.connection.recv(1, socket.MSG_PEEK) != b''
+        except Exception:
+            return False
 
 
 def lan_ip():
