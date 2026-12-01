@@ -13,6 +13,9 @@ when the app's option says so. Links are kept in memory only: never logged, neve
 Since 1.1.0 it makes the picture previews of what the TVs play, for Home's player to show while he skips (previews.py:
 a picture every 10 seconds, from its own copy, as Plex and Jellyfin make theirs from the file).
 
+Since 1.2.0 it keeps game day's board for the TVs (board.py): what each plays (its providers only), and their looks at
+game channels' pictures, so one TV's look does for all and no look opens a provider's stream while a TV plays from it.
+
 Since 1.0.7 it also keeps the ad watch's recordings, from a TV whose recording is turned on (for tuning the ad AI on
 his own channels): each minute's file as the TV sends it (pictures, the sound's levels, the watch's notes; never a
 link), in home-recordings on the drive, REC_MAX at most with the oldest going first, and never at the expense of what
@@ -35,9 +38,10 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+import board as boardmod
 import previews
 
-VERSION = '1.1.0'
+VERSION = '1.2.0'
 PORT = 8766
 LABEL = 'HOMEMEDIA'
 TEST_ROOT = os.environ.get('HOME_MEDIA_TEST_ROOT')  # (tests off the Pi) a folder instead of the drive
@@ -724,6 +728,7 @@ class Item:
 items = {}
 items_lock = threading.Lock()
 maker = previews.Maker(say, items, items_lock)  # (1.1.0) the picture previews, one at a time
+gameboard = boardmod.Board(say)  # (1.2.0) game day's board, shared by the TVs
 
 
 def others_busy(me):
@@ -1084,7 +1089,31 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.rec_file()
         if self.path.startswith('/previews/'):
             return self.previews()
+        if self.path == '/tv/playing':
+            return self.answer(200, gameboard.busy())
+        if self.path.startswith('/gameday/'):
+            return self.gameday_get()
         self.answer(404, {'error': 'not here'})
+
+    def gameday_get(self):
+        """(1.2.0) Game day's board: GET /gameday/looks?game=KEY&since=N, a game's looks; GET /gameday/pic/N.jpg, one's
+        picture."""
+        path, _, query = self.path[len('/gameday/'):].partition('?')
+        if path == 'looks':
+            q = urllib.parse.parse_qs(query)
+            try:
+                return self.answer(200, gameboard.looks((q.get('game') or [''])[0], (q.get('since') or ['0'])[0]))
+            except ValueError as e:
+                return self.answer(400, {'error': str(e)})
+        m = re.match(r'^pic/(\d{1,12})\.jpg$', path)
+        b = gameboard.picture(int(m.group(1))) if m else None
+        if b is None:
+            return self.answer(404, {'error': 'not here'})
+        self.send_response(200)
+        self.send_header('Content-Type', 'image/jpeg')
+        self.send_header('Content-Length', str(len(b)))
+        self.end_headers()
+        self.wfile.write(b)
 
     def previews(self):
         """(1.1.0) A file's picture previews: GET /previews/<id>[?near=<ms>] says their size and spacing and which are
@@ -1180,7 +1209,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.rec_post()
         try:
             n = int(self.headers.get('Content-Length') or 0)
+        except ValueError:
+            n = -1
+        if n < 0 or n > 4 << 20:  # (1.2.0) a look's picture is the biggest a TV sends here
+            self.close_connection = True
+            return self.answer(413, {'error': 'its length'})
+        try:
             body = json.loads(self.rfile.read(n) or b'{}') if n else {}
+            if not isinstance(body, dict):
+                raise ValueError('not an object')
         except Exception:
             return self.answer(400, {'error': 'not JSON'})
         try:
@@ -1192,6 +1229,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.answer(200, done(body))
             if self.path == '/moved_on':
                 return self.answer(200, moved_on(body))
+            if self.path == '/tv/playing':  # (1.2.0) game day's board
+                return self.answer(200, gameboard.tv_playing(body))
+            if self.path == '/gameday/claim':
+                return self.answer(200, gameboard.claim(body))
+            if self.path == '/gameday/look':
+                return self.answer(200, gameboard.look(body))
         except ValueError as e:
             return self.answer(400, {'error': str(e)})
         self.answer(404, {'error': 'not here'})

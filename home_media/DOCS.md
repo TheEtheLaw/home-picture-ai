@@ -38,6 +38,14 @@ copy, for Home's player to show while you skip: around where you are first, then
 take a few seconds of the Pi's processor each at most, one at a time, below everything else. They're kept next to the
 file (a few MB for a film) and go with it.
 
+## Game day's board
+
+Before one of your teams' games, Home looks at the pictures of the channels that may carry it, opening each channel's
+stream for a moment. The TVs share those looks through the app, so one TV's look does for all of them, and no look
+opens a provider's stream while a TV plays from that provider: each TV tells the app which providers it plays from
+(their account ids only), and asks before each look. One look at a provider's channels at a time, among all the TVs.
+Kept in memory only (a restart starts it empty; the TVs tell it again within a minute).
+
 ## What it keeps
 
 The files the TVs asked for, on the drive only, each with a small note of which parts are in. A watched episode goes

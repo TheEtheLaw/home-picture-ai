@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.2.0
+
+- Game day's board, shared by the TVs. Before a followed team's game, Home looks at the pictures of the channels that
+  may carry it (it opens each channel's stream for a moment). Now one TV's look does for every TV: each TV sends its
+  looks here and takes the others' (`POST /gameday/look`, `GET /gameday/looks?game=<key>&since=<n>`, and a look's
+  picture when it showed the game, `GET /gameday/pic/<n>.jpg`). And no look opens a provider's stream while a TV plays
+  from that provider (a provider can turn a TV's stream away while another TV opens its channels): each TV says which
+  providers it plays from (`POST /tv/playing`, every minute while it plays; `GET /tv/playing`), and a TV asks before each look
+  (`POST /gameday/claim`): not while a TV plays from the provider, and one look at a provider's channels at a time
+  among all the TVs. In memory only; keys only (a provider's account id, a channel's id, a game's key), never a link,
+  a channel's name or a sign-in.
+
 ## 1.1.0
 
 - Picture previews of what the TVs play, for Home's player to show while skipping (as Plex and Jellyfin make theirs,
