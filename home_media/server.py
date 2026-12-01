@@ -10,6 +10,9 @@ The drive is the app's own: labelled HOMEMEDIA (ext4), mounted inside this app o
 With no drive, nothing is written anywhere: the TVs play from the source as before. A new drive is formatted once,
 when the app's option says so. Links are kept in memory only: never logged, never written down.
 
+Since 1.1.0 it makes the picture previews of what the TVs play, for Home's player to show while he skips (previews.py:
+a picture every 10 seconds, from its own copy, as Plex and Jellyfin make theirs from the file).
+
 Since 1.0.7 it also keeps the ad watch's recordings, from a TV whose recording is turned on (for tuning the ad AI on
 his own channels): each minute's file as the TV sends it (pictures, the sound's levels, the watch's notes; never a
 link), in home-recordings on the drive, REC_MAX at most with the oldest going first, and never at the expense of what
@@ -32,7 +35,9 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = '1.0.9'
+import previews
+
+VERSION = '1.1.0'
 PORT = 8766
 LABEL = 'HOMEMEDIA'
 TEST_ROOT = os.environ.get('HOME_MEDIA_TEST_ROOT')  # (tests off the Pi) a folder instead of the drive
@@ -713,10 +718,12 @@ class Item:
                 pass
             except Exception as e:
                 say('%s: couldn\'t remove a file (%s)' % (self.name, type(e).__name__))
+        maker.dropped(self)  # (1.1.0) its picture previews go with it
 
 
 items = {}
 items_lock = threading.Lock()
+maker = previews.Maker(say, items, items_lock)  # (1.1.0) the picture previews, one at a time
 
 
 def others_busy(me):
@@ -1075,7 +1082,32 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.answer(200, rec_list())
         if self.path.startswith('/rec/'):
             return self.rec_file()
+        if self.path.startswith('/previews/'):
+            return self.previews()
         self.answer(404, {'error': 'not here'})
+
+    def previews(self):
+        """(1.1.0) A file's picture previews: GET /previews/<id>[?near=<ms>] says their size and spacing and which are
+        made (where he looks, if said, made first); GET /previews/<id>/<n>.jpg is picture n (n x 10 seconds in)."""
+        path, _, query = self.path[len('/previews/'):].partition('?')
+        parts = path.split('/')
+        with items_lock:
+            it = items.get(parts[0])
+        if it is None or it.gone:
+            return self.answer(404, {'error': 'not here'})
+        if len(parts) == 1 or parts[1] == '':
+            m = re.search(r'(?:^|&)near=(\d{1,10})(?:&|$)', query)
+            p = maker.looked(it, int(m.group(1)) if m else None)
+            return self.answer(200, p.answer())
+        m = re.match(r'^(\d{1,6})\.jpg$', parts[1])
+        b = maker.of(it).picture(int(m.group(1))) if m else None
+        if b is None:
+            return self.answer(404, {'error': 'not made yet'})
+        self.send_response(200)
+        self.send_header('Content-Type', 'image/jpeg')
+        self.send_header('Content-Length', str(len(b)))
+        self.end_headers()
+        self.wfile.write(b)
 
     def rec_file(self):
         """(1.0.7) One recording, as it was sent (for tuning the ad AI at home)."""
@@ -1172,6 +1204,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.answer(404, {'error': 'not here'})
         it.last_used = time.time()
         it.readers += 1
+        if not head:
+            maker.looked(it)  # (1.1.0) a TV plays it: its picture previews come first
         try:
             try:
                 it.wait_size(self.client_alive)

@@ -31,6 +31,13 @@ in its log and writes nothing anywhere; the TVs play from the source as before u
 - **Hours to keep a watched film** (`film_hours`, 1 to 72, 6 at first): a film that's been watched stays this long
   after it was last played, to go back to.
 
+## Picture previews
+
+While a TV plays a film or an episode, the app makes its picture previews (a picture every 10 seconds) from its own
+copy, for Home's player to show while you skip: around where you are first, then the rest as the file comes in. They
+take a few seconds of the Pi's processor each at most, one at a time, below everything else. They're kept next to the
+file (a few MB for a film) and go with it.
+
 ## What it keeps
 
 The files the TVs asked for, on the drive only, each with a small note of which parts are in. A watched episode goes

@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.1.0
+
+- Picture previews of what the TVs play, for Home's player to show while skipping (as Plex and Jellyfin make theirs,
+  from the file itself): a picture every 10 seconds, 384 wide, each from the key frame at or just before its moment;
+  HDR ones tone-mapped so they look as they do on the TV. Made from the app's own copy one at a time and gently (what
+  the TVs play comes first): around where a TV looks first, then on to the end, then back to the start, each once its
+  part of the file is in (where each moment is comes from the file's own index: a Matroska file's cues, an MP4's
+  sample tables; a file of another kind gets its pictures once it's all in). Kept beside the file and gone with it.
+  `GET /previews/<id>[?near=<ms>]` says their size and spacing and which are made; `GET /previews/<id>/<n>.jpg` is one.
+- ffmpeg comes with the app now (from Debian), for the previews.
+
 ## 1.0.9
 
 - Reads a TV is waiting on are served one after the other, the one waiting longest first. A film started partway in
