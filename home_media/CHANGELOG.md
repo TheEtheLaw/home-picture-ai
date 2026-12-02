@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.1
+
+- Picture previews of a file whose key frames aren't pictures on their own (YouTube's VP9, where a hidden key frame is
+  shown by the frame after it): when a picture doesn't come out the quick way (the key frame alone), it's decoded with
+  what follows it, and the rest of that file's pictures are made that way. Its log says so.
+- When a picture doesn't come out, the log has ffmpeg's line that says why (not its last, "Conversion failed!"), with
+  no path in it.
+
 ## 1.2.0
 
 - Game day's board, shared by the TVs. Before a followed team's game, Home looks at the pictures of the channels that

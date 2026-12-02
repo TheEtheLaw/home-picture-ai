@@ -41,7 +41,7 @@ import urllib.request
 import board as boardmod
 import previews
 
-VERSION = '1.2.0'
+VERSION = '1.2.1'
 PORT = 8766
 LABEL = 'HOMEMEDIA'
 TEST_ROOT = os.environ.get('HOME_MEDIA_TEST_ROOT')  # (tests off the Pi) a folder instead of the drive

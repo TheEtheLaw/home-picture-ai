@@ -330,6 +330,7 @@ class Previews:
         self.took = 0.0           # all the pictures' time, for the log
         self.misses = 0           # the ones that didn't come out
         self.last_took = 0.0      # the last one's time, when it wasn't near where a TV looks (a rest after it)
+        self.plain = False        # (1.2.1) its key frames come out only decoded with what follows them (take)
         self.load()
 
     def meta_path(self):
@@ -505,7 +506,12 @@ class Previews:
         out = os.path.join(self.dir, '%d.jpg' % i)
         tmp = out + '.tmp'
         t0 = time.time()
-        ok = take(self.it.data(), t, info, tmp)
+        ok = take(self.it.data(), t, info, tmp, self.plain)
+        if not ok and not self.plain and take(self.it.data(), t, info, tmp, True):
+            # (1.2.1) Its key frames aren't pictures on their own (YouTube's VP9: a hidden key frame, shown by the frame
+            # after it): from now on decoded with what follows them.
+            ok = self.plain = True
+            self.say('%s: picture previews: its key frames come out only with what follows them: made that way' % self.it.name)
         took = time.time() - t0
         self.took += took
         with self.lock:
@@ -605,11 +611,16 @@ PTS = re.compile(r'pts_time:\s*(-?[0-9.]+)')
 LAST = ['']  # what ffmpeg said last when a picture didn't come out (for the log; no paths in it)
 
 
-def take(data, t, info, out):
+TELLING = re.compile(r'(?i)error|invalid|fail|not supported|unsupported|could not|cannot|empty|nothing')
+
+
+def take(data, t, info, out, plain=False):
     """One picture of the key frame at or before {@code t} seconds into {@code data}, into {@code out} (a JPEG). True
-    if it came out, from about the right moment (within a minute before it: never one from somewhere else)."""
+    if it came out, from about the right moment (within a minute before it: never one from somewhere else). (1.2.1)
+    {@code plain}: every frame decoded from that key frame on, none skipped, for a file whose key frames aren't pictures
+    on their own (the first picture that comes is taken)."""
     cmd = ['nice', '-n', str(NICE), 'ffmpeg', '-nostdin', '-hide_banner', '-loglevel', 'info', '-threads', '2',
-           '-copyts', '-ss', '%.3f' % t, '-noaccurate_seek', '-skip_frame', 'nokey', '-i', data,
+           '-copyts', '-ss', '%.3f' % t, '-noaccurate_seek'] + ([] if plain else ['-skip_frame', 'nokey']) + ['-i', data,
            '-map', '0:v:0', '-frames:v', '1', '-an', '-sn', '-dn', '-vf', chain(info), '-q:v', '4', '-f', 'mjpeg', '-y', out]
     try:
         p = subprocess.run(cmd, capture_output=True, timeout=TIMEOUT)
@@ -623,20 +634,29 @@ def take(data, t, info, out):
         err = p.stderr.decode('utf-8', 'replace')
         if info['hdr'] and ZSCALE[0] and re.search(r"No such filter: '(zscale|tonemap)'", err):
             ZSCALE[0] = False  # this ffmpeg can't tone-map: HDR pictures as they are, from now on
-            return take(data, t, info, out)
+            return take(data, t, info, out, plain)
         lines = [x for x in err.splitlines() if x.strip() and 'pts_time' not in x]
-        LAST[0] = re.sub(r'/[^\s:\'"]+', '(a path)', lines[-1].strip())[:160] if lines else 'it said nothing'
+        # (1.2.1) The line that says why (its last "Conversion failed!" says nothing of it), with no path in it.
+        telling = [x for x in lines if TELLING.search(x) and 'Conversion failed' not in x]
+        said = (telling or lines)[-1].strip() if (telling or lines) else 'it said nothing'
+        LAST[0] = re.sub(r'/[^\s:\'"]+', '(a path)', said)[:160]
         return False
     try:
         if os.path.getsize(out) < 300:
+            LAST[0] = 'no picture came out'
             return False
     except OSError:
+        LAST[0] = 'no picture came out'
         return False
     m = PTS.search(p.stderr.decode('utf-8', 'replace'))
     if not m:
+        LAST[0] = 'a picture with no time'
         return False
     at = float(m.group(1))
-    return t - 60 <= at <= t + 2
+    if not t - 60 <= at <= t + 2:
+        LAST[0] = 'a picture from %.0f s, not %.0f s' % (at, t)
+        return False
+    return True
 
 
 # ---- The maker: one picture at a time, for the file a TV looked at last ----
