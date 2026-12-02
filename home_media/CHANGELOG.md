@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.2.2
+
+- Picture previews: a copy-protected file (DRM, as YouTube's films are) is known by its start (a WebM's or Matroska's
+  key, an MP4's protected track) and none are tried: `GET /previews/<id>` says "not for this file: it's copy-protected
+  by DRM", and its log says so once. Its pictures can't be read by anyone but the player its owner licenses.
+- A file that's all in and gave no picture in its first 12 tries is given up on (none would come: ffmpeg can't read
+  its pictures), with ffmpeg's reason in the log and in what a TV is told, instead of being tried picture by picture
+  for as long as a TV looks at it. Tried again when the app starts again.
+
 ## 1.2.1
 
 - Picture previews of a file whose key frames aren't pictures on their own (YouTube's VP9, where a hidden key frame is

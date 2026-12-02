@@ -36,7 +36,9 @@ in its log and writes nothing anywhere; the TVs play from the source as before u
 While a TV plays a film or an episode, the app makes its picture previews (a picture every 10 seconds) from its own
 copy, for Home's player to show while you skip: around where you are first, then the rest as the file comes in. They
 take a few seconds of the Pi's processor each at most, one at a time, below everything else. They're kept next to the
-file (a few MB for a film) and go with it.
+file (a few MB for a film) and go with it. Home asks for a YouTube video's too when YouTube gives none for it (made from
+the video's smallest file, which the app reads through the TV). A copy-protected file (DRM, as YouTube's films are) has
+none: its pictures can't be read but by the player its owner licenses, so the app says so and doesn't try.
 
 ## Game day's board
 

@@ -25,6 +25,8 @@ WIDTH = 384                # the pictures' width (Home's preview card); their he
 NEAR = 18                  # 3 minutes either side of where a TV looks, made first
 TRIES = 3                  # a picture that didn't come out is tried again this many times in all
 TIMEOUT = 30               # one picture's ffmpeg is stopped after this long
+GIVE_UP = 12               # (1.2.2) a file that's all in and gave none of its first this many: no pictures from it
+PROTECTED = "it's copy-protected by DRM"  # (1.2.2) what a TV is told of a file whose pictures can't be read
 SPAN_MIN = 1 << 20         # a key frame's part of the file: from its place to the next key frame's,
 SPAN_MAX = 64 << 20        # at least this much and at most this much
 HEAD = 64 << 10            # the first look at a file's start
@@ -305,6 +307,53 @@ def mp4_index(read, size):
     return None
 
 
+def mp4_protected(read, size):
+    """(1.2.2) An MP4 whose track is copy-protected (Common Encryption: its sample entry is 'encv' or 'enca', the kind
+    under it in its 'sinf'). False for anything else, or one whose 'moov' isn't before its media. NotIn: not in yet."""
+    if size < 16:
+        return False
+    head = read(0, 16)
+    if head[4:8] not in (b'ftyp', b'moov', b'free', b'wide', b'skip', b'pnot'):
+        return False
+    off, moov = 0, None
+    while off + 8 <= size:
+        h = read(off, min(16, size - off))
+        sz = struct.unpack('>I', h[:4])[0]
+        kind = h[4:8]
+        if sz == 1:
+            sz = struct.unpack('>Q', h[8:16])[0]
+        elif sz == 0:
+            sz = size - off
+        if sz < 8:
+            return False
+        if kind == b'moov':
+            moov = (off, sz)
+            break
+        if kind in (b'moof', b'mdat'):
+            return False
+        off += sz
+    if moov is None or moov[1] > (64 << 20):
+        return False
+    b = read(moov[0], moov[1])
+    for kind, s, e in _boxes(b, 8, len(b)):
+        if kind != b'trak':
+            continue
+        for k2, s2, e2 in _boxes(b, s, e):
+            if k2 != b'mdia':
+                continue
+            for k3, s3, e3 in _boxes(b, s2, e2):
+                if k3 != b'minf':
+                    continue
+                for k4, s4, e4 in _boxes(b, s3, e3):
+                    if k4 != b'stbl':
+                        continue
+                    for k5, s5, e5 in _boxes(b, s4, e4):
+                        # stsd: its version and flags, its count, then its entries (each a box)
+                        if k5 == b'stsd' and any(k6 in (b'encv', b'enca') for k6, _, _ in _boxes(b, s5 + 8, e5)):
+                            return True
+    return False
+
+
 # ---- One file's pictures ----
 
 class Previews:
@@ -424,6 +473,12 @@ class Previews:
                 return False
             self.probed_at = time.time()
             info, why = probe(it.data())
+            if info and not why:
+                try:
+                    if mp4_protected(read, it.size):
+                        why = PROTECTED
+                except NotIn:
+                    return False
             if why:
                 self.why = why
                 self.say('%s: no picture previews (%s)' % (it.name, why))
@@ -528,6 +583,11 @@ class Previews:
                     pass
         if not ok and self.made == 0 and self.misses == 5:
             self.say('%s: picture previews: none has come out yet (5 tries; ffmpeg: %s)' % (self.it.name, LAST[0]))
+        if not ok and self.made == 0 and self.misses >= GIVE_UP and not self.why and self.it.complete():
+            # (1.2.2) All of it is in and none of its first came out: none will (a file ffmpeg can't read the pictures
+            # of). No more tries at it (till the app starts again); a TV asking is told why.
+            self.why = 'no picture came out of it (%d tries; ffmpeg: %s)' % (self.misses, LAST[0])
+            self.say('%s: no picture previews (%s)' % (self.it.name, self.why))
         self.last_took = took if abs(i - self.near) > NEAR else 0.0
         share = self.made * 4 // max(1, info['count'])
         if share > self.said and (share == 4 or self.made >= NEAR):
@@ -540,7 +600,7 @@ class Previews:
 
 def probe(path):
     """The film's length, its pictures' size and its kind (ffprobe): (info, why not). (None, ''): not readable yet."""
-    entries = 'format=duration:stream=codec_name,width,height,sample_aspect_ratio,color_transfer,pix_fmt'
+    entries = 'format=duration:stream=codec_name,width,height,sample_aspect_ratio,color_transfer,pix_fmt:stream_tags=enc_key_id'
     o = None
     # Its Dolby Vision note asked for too; an ffprobe that doesn't know how to ask for it is asked without it.
     for more in (':stream_side_data=dv_profile,dv_bl_signal_compatibility_id', ''):
@@ -563,6 +623,8 @@ def probe(path):
     if not streams:
         return None, ''
     s = streams[0]
+    if (s.get('tags') or {}).get('enc_key_id'):
+        return None, PROTECTED  # (1.2.2) a Matroska/WebM file's key: copy-protected (YouTube's films, say)
     try:
         dur = float((o.get('format') or {}).get('duration') or 0)
     except ValueError:
