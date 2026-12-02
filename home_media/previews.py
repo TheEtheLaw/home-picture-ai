@@ -307,6 +307,21 @@ def mp4_index(read, size):
     return None
 
 
+def protected(path, read, size):
+    """(1.2.2) A copy-protected file (DRM): a Matroska or WebM one whose track has its key (ffprobe's enc_key_id), or an
+    MP4 whose track is protected (mp4_protected). NotIn: a part it needs isn't in yet."""
+    try:
+        p = subprocess.run(['ffprobe', '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream_tags=enc_key_id',
+                            '-of', 'json', path], capture_output=True, timeout=60)
+        o = json.loads(p.stdout.decode('utf-8', 'replace') or '{}')
+        for st in o.get('streams') or []:
+            if (st.get('tags') or {}).get('enc_key_id'):
+                return True
+    except (FileNotFoundError, subprocess.TimeoutExpired, ValueError):
+        pass
+    return mp4_protected(read, size)
+
+
 def mp4_protected(read, size):
     """(1.2.2) An MP4 whose track is copy-protected (Common Encryption: its sample entry is 'encv' or 'enca', the kind
     under it in its 'sinf'). False for anything else, or one whose 'moov' isn't before its media. NotIn: not in yet."""
@@ -380,6 +395,7 @@ class Previews:
         self.misses = 0           # the ones that didn't come out
         self.last_took = 0.0      # the last one's time, when it wasn't near where a TV looks (a rest after it)
         self.plain = False        # (1.2.1) its key frames come out only decoded with what follows them (take)
+        self.checked = False      # (1.2.2) looked at for copy protection since the app started
         self.load()
 
     def meta_path(self):
@@ -464,6 +480,19 @@ class Previews:
         it = self.it
         if self.why:
             return False
+        if not self.checked:
+            # (1.2.2) Copy-protected? Looked for once each time the app starts, also of a file whose length and shape
+            # were known before (its start is what tells).
+            try:
+                read(0, min(HEAD, it.size))
+                locked = protected(it.data(), read, it.size)
+            except NotIn:
+                return False
+            self.checked = True
+            if locked:
+                self.why = PROTECTED
+                self.say('%s: no picture previews (%s)' % (it.name, PROTECTED))
+                return False
         if not self.info:
             try:
                 read(0, min(HEAD, it.size))  # its start is in (what ffprobe reads)
@@ -473,12 +502,6 @@ class Previews:
                 return False
             self.probed_at = time.time()
             info, why = probe(it.data())
-            if info and not why:
-                try:
-                    if mp4_protected(read, it.size):
-                        why = PROTECTED
-                except NotIn:
-                    return False
             if why:
                 self.why = why
                 self.say('%s: no picture previews (%s)' % (it.name, why))
@@ -600,7 +623,7 @@ class Previews:
 
 def probe(path):
     """The film's length, its pictures' size and its kind (ffprobe): (info, why not). (None, ''): not readable yet."""
-    entries = 'format=duration:stream=codec_name,width,height,sample_aspect_ratio,color_transfer,pix_fmt:stream_tags=enc_key_id'
+    entries = 'format=duration:stream=codec_name,width,height,sample_aspect_ratio,color_transfer,pix_fmt'
     o = None
     # Its Dolby Vision note asked for too; an ffprobe that doesn't know how to ask for it is asked without it.
     for more in (':stream_side_data=dv_profile,dv_bl_signal_compatibility_id', ''):
@@ -623,8 +646,6 @@ def probe(path):
     if not streams:
         return None, ''
     s = streams[0]
-    if (s.get('tags') or {}).get('enc_key_id'):
-        return None, PROTECTED  # (1.2.2) a Matroska/WebM file's key: copy-protected (YouTube's films, say)
     try:
         dur = float((o.get('format') or {}).get('duration') or 0)
     except ValueError:

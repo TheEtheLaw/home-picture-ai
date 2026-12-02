@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.3
+
+- A copy-protected file is known whenever a TV asks for its picture previews, also one whose length and shape the app
+  had noted before 1.2.2 (it looks at the file's start once each time it starts).
+
 ## 1.2.2
 
 - Picture previews: a copy-protected file (DRM, as YouTube's films are) is known by its start (a WebM's or Matroska's
