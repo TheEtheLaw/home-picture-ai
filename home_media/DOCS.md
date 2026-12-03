@@ -46,7 +46,8 @@ Before one of your teams' games, Home looks at the pictures of the channels that
 stream for a moment. The TVs share those looks through the app, so one TV's look does for all of them, and no look
 opens a provider's stream while a TV plays from that provider: each TV tells the app which providers it plays from
 (their account ids only), and asks before each look. One look at a provider's channels at a time, among all the TVs.
-Kept in memory only (a restart starts it empty; the TVs tell it again within a minute).
+Each TV also tells it which channels it found for the game (by their keys and why, never their names), so a TV turned
+on mid-game has them at once. Kept in memory only (a restart starts it empty; the TVs tell it again within a minute).
 
 ## What it keeps
 

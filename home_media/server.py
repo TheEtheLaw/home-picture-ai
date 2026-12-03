@@ -41,7 +41,7 @@ import urllib.request
 import board as boardmod
 import previews
 
-VERSION = '1.2.3'
+VERSION = '1.2.4'
 PORT = 8766
 LABEL = 'HOMEMEDIA'
 TEST_ROOT = os.environ.get('HOME_MEDIA_TEST_ROOT')  # (tests off the Pi) a folder instead of the drive
@@ -1097,12 +1097,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def gameday_get(self):
         """(1.2.0) Game day's board: GET /gameday/looks?game=KEY&since=N, a game's looks; GET /gameday/pic/N.jpg, one's
-        picture."""
+        picture; (1.2.4) GET /gameday/found?game=KEY, every TV's finds for a game."""
         path, _, query = self.path[len('/gameday/'):].partition('?')
         if path == 'looks':
             q = urllib.parse.parse_qs(query)
             try:
                 return self.answer(200, gameboard.looks((q.get('game') or [''])[0], (q.get('since') or ['0'])[0]))
+            except ValueError as e:
+                return self.answer(400, {'error': str(e)})
+        if path == 'found':  # (1.2.4) every TV's finds for a game
+            q = urllib.parse.parse_qs(query)
+            try:
+                return self.answer(200, gameboard.found_by((q.get('game') or [''])[0]))
             except ValueError as e:
                 return self.answer(400, {'error': str(e)})
         m = re.match(r'^pic/(\d{1,12})\.jpg$', path)
@@ -1235,6 +1241,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.answer(200, gameboard.claim(body))
             if self.path == '/gameday/look':
                 return self.answer(200, gameboard.look(body))
+            if self.path == '/gameday/found':  # (1.2.4) what a TV found for a game
+                return self.answer(200, gameboard.found(body))
         except ValueError as e:
             return self.answer(400, {'error': str(e)})
         self.answer(404, {'error': 'not here'})

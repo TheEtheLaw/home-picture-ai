@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.4
+
+- Game day's board keeps what each TV found for a game (`POST /gameday/found`, `GET /gameday/found?game=KEY`): each
+  channel by its key, why it's the game's and the guide's show; never a channel's name, a link or a sign-in. A TV
+  turned on mid-game has the other TVs' finds at once, instead of reading every provider's whole guide first (a couple
+  of minutes).
+
 ## 1.2.3
 
 - A copy-protected file is known whenever a TV asks for its picture previews, also one whose length and shape the app

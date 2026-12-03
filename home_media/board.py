@@ -15,9 +15,15 @@ another TV opens its channels).
   GET  /gameday/looks?game=KEY&since=N: the game's looks after N (every TV's), and this board's own id (a new one
                     after a restart: the TVs ask from the start again).
   GET  /gameday/pic/N.jpg: look N's picture.
+  POST /gameday/found {tv, name, game, chans: [{cand, why, order, same, net, show, ss, se}]}: (1.2.4) what a TV found
+                    for a game (each channel by its key, why it's the game's, its place among the game channels, the
+                    broadcaster it's a copy of, the guide's show), its latest in place of its last; none: its list goes.
+  GET  /gameday/found?game=KEY: every TV's latest finds for a game, so a TV turned on mid-game (or one that restarted)
+                    has them at once instead of reading every provider's whole guide again (a couple of minutes).
 
-Kept in memory only: a restart starts it empty, and the TVs say again what they play within a minute. Only keys: a
-provider's account id, a channel's id, a game's key; never a link, a channel's name or a sign-in.
+Kept in memory only: a restart starts it empty, and the TVs say again what they play within a minute (and what they
+found, at their next look for a game's channels). Only keys: a provider's account id, a channel's id, a game's key (and
+why a channel is the game's, the guide's show); never a link, a channel's name or a sign-in.
 """
 import base64
 import os
@@ -32,6 +38,7 @@ LOOKS_PER = 12             # kept for each channel of a game (the latest)
 GAME_KEEP = 18 * 3600      # a game's looks kept this long after its last
 PIC_MAX = 48               # pictures kept (each a channel showing the game), the oldest going first
 PIC_BYTES = 2 << 20        # one picture at most
+FOUND_MAX = 3000           # (1.2.4) one TV's finds for a game at most
 KEY = re.compile(r'^[A-Za-z0-9:._|+-]{1,120}$')
 TV = re.compile(r'^[A-Za-z0-9._-]{1,60}$')
 
@@ -206,3 +213,55 @@ class Board:
     def picture(self, n):
         with self.lock:
             return self.pics.get(n)
+
+    # ---- (1.2.4) Finds: what each TV found for a game ----
+
+    def found(self, body):
+        tv = _tv(body.get('tv'))
+        name = _name(body.get('name'))
+        game = _key(body.get('game'), 'game')
+        chans = body.get('chans')
+        if chans is None:
+            chans = []
+        if not isinstance(chans, list) or len(chans) > FOUND_MAX:
+            raise ValueError('its chans')
+        out = []
+        for c in chans:
+            if not isinstance(c, dict):
+                raise ValueError('its chans')
+            x = {'cand': _key(c.get('cand'), 'cand'), 'why': _int(c.get('why'), 0, (1 << 16) - 1)}
+            if c.get('order') is not None:
+                x['order'] = _int(c.get('order'), 0, 999, 999)
+            for k in ('same', 'net'):
+                if c.get(k):
+                    x[k] = _key(c.get(k), k)
+            show = _text(c.get('show'))
+            if show:
+                x['show'] = show
+                x['ss'] = _int(c.get('ss'), 0, 1 << 62)
+                x['se'] = _int(c.get('se'), 0, 1 << 62)
+            if x['why']:
+                out.append(x)
+        now = self.clock()
+        with self.lock:
+            g = self.games.setdefault(game, {'last': now, 'looks': []})
+            g['last'] = now
+            f = g.setdefault('found', {})
+            had = len(f[tv]['chans']) if tv in f else -1
+            if out:
+                f[tv] = {'tv': tv, 'name': name, 'at': now, 'chans': out}
+            else:
+                f.pop(tv, None)
+            for key in [k for k, v in self.games.items() if now - v['last'] > GAME_KEEP]:
+                del self.games[key]
+        if len(out) != had:
+            self.say('game day: %s found %d channels for %s' % (name, len(out), game))
+        return {'n': len(out)}
+
+    def found_by(self, game):
+        game = _key(game, 'game')
+        with self.lock:
+            g = self.games.get(game)
+            lists = [dict(v, chans=[dict(c) for c in v['chans']]) for v in (g.get('found', {}).values() if g else [])]
+        lists.sort(key=lambda v: v['at'])
+        return {'board': self.boot, 'lists': lists}
