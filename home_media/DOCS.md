@@ -49,6 +49,28 @@ opens a provider's stream while a TV plays from that provider: each TV tells the
 Each TV also tells it which channels it found for the game (by their keys and why, never their names), so a TV turned
 on mid-game has them at once. Kept in memory only (a restart starts it empty; the TVs tell it again within a minute).
 
+## The home network's drops
+
+A router's own log starts over when it restarts, so it can't say why the internet went out. The app watches from the
+Pi, which is always on: every 10 seconds it looks at the Pi's own connection, the router (a ping), and the internet
+(two well-known addresses outside, by number). From the router's UPnP it reads when the router's internet connection
+began, every ten minutes and after each drop. Each drop is one line in the app's log, kept for 120 days:
+
+- the router didn't answer, and whether it restarted (its internet connection began again in the meantime) or stayed
+  on (then the Wi-Fi between it and the Pi stopped working, or it was busy or stuck);
+- the internet was out with the router on, and whether the router's connection to the modem started over (the modem
+  restarted, or the cable between them) or not (the modem's line, or the provider);
+- the router's internet connection started over with no drop seen (back within 20 seconds);
+- the Pi's own connection was down;
+- a TV's own connection was down (Home says so once it's back), and whether the router answered the Pi all the while
+  (then it was that TV's own link) or was out too;
+- the app wasn't running for a while: stopped (an update, Home Assistant restarting) or without warning (the Pi lost
+  power).
+
+Only whether things answered is kept: no address of the home network or outside, and no device's hardware address.
+UPnP needs to be on in the router (it is by default); without it, a drop of the router is kept without whether it
+restarted.
+
 ## What it keeps
 
 The files the TVs asked for, on the drive only, each with a small note of which parts are in. A watched episode goes
@@ -85,5 +107,9 @@ Announced on the home network as `_homemedia._tcp`, port 8766.
   number). Answers what it holds (`pictures`, `full` full-size pictures and their `full_size`, `levels`, `notes`).
 - `GET /rec`: how many recordings there are, their size, and what the newest hold; `GET /rec?all=1`: every one (its
   name and size, oldest first); `GET /rec/<name>`: one of them.
+- `GET /net`: the home network's drops, newest first, and what's watched now (the Pi's connection, the router, the
+  internet, since when the router's internet connection is up); `GET /net?text=1`: the same as text.
+- `POST /net/tv` with `{"tv", "name", "kind": "wifi"|"cable", "lost", "back", "why"}` (times in ms since 1970): a
+  TV's own connection was down; kept with whether the router answered the Pi meanwhile.
 - `GET /status`: the drive (ready or why not, its size and free space) and the files (size, how much is in and which
   parts, how fast it's coming in, state). The watchdog uses it; Home's player bar shows the parts.

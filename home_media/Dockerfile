@@ -11,6 +11,6 @@ RUN apt-get update \
 
 RUN pip install --only-binary=:all: zeroconf==0.154.0 ifaddr==0.2.0
 
-COPY server.py previews.py board.py /app/
+COPY server.py previews.py board.py net.py /app/
 
 CMD ["python3", "-u", "/app/server.py"]

@@ -16,6 +16,10 @@ a picture every 10 seconds, from its own copy, as Plex and Jellyfin make theirs 
 Since 1.2.0 it keeps game day's board for the TVs (board.py): what each plays (its providers only), and their looks at
 game channels' pictures, so one TV's look does for all and no look opens a provider's stream while a TV plays from it.
 
+Since 1.2.5 it keeps a log of the home network's drops, told apart (net.py): the router restarting or not answering,
+the internet out with the router on, this Pi's own connection, a TV's own (told by Home), and when the app wasn't
+running. GET /net.
+
 Since 1.0.7 it also keeps the ad watch's recordings, from a TV whose recording is turned on (for tuning the ad AI on
 his own channels): each minute's file as the TV sends it (pictures, the sound's levels, the watch's notes; never a
 link), in home-recordings on the drive, REC_MAX at most with the oldest going first, and never at the expense of what
@@ -39,9 +43,10 @@ import urllib.parse
 import urllib.request
 
 import board as boardmod
+import net as netmod
 import previews
 
-VERSION = '1.2.4'
+VERSION = '1.2.5'
 PORT = 8766
 LABEL = 'HOMEMEDIA'
 TEST_ROOT = os.environ.get('HOME_MEDIA_TEST_ROOT')  # (tests off the Pi) a folder instead of the drive
@@ -729,6 +734,7 @@ items = {}
 items_lock = threading.Lock()
 maker = previews.Maker(say, items, items_lock)  # (1.1.0) the picture previews, one at a time
 gameboard = boardmod.Board(say)  # (1.2.0) game day's board, shared by the TVs
+netwatch = netmod.Watcher(DATA, say)  # (1.2.5) the home network's drops
 
 
 def others_busy(me):
@@ -1093,6 +1099,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.answer(200, gameboard.busy())
         if self.path.startswith('/gameday/'):
             return self.gameday_get()
+        if self.path == '/net' or self.path.startswith('/net?'):  # (1.2.5) the home network's drops
+            if 'text=1' in self.path.partition('?')[2].split('&'):
+                b = netwatch.text().encode()
+                self.send_response(200)
+                self.send_header('Content-Type', 'text/plain; charset=utf-8')
+                self.send_header('Content-Length', str(len(b)))
+                self.end_headers()
+                self.wfile.write(b)
+                return
+            return self.answer(200, dict(netwatch.report(), version=VERSION))
         self.answer(404, {'error': 'not here'})
 
     def gameday_get(self):
@@ -1243,6 +1259,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.answer(200, gameboard.look(body))
             if self.path == '/gameday/found':  # (1.2.4) what a TV found for a game
                 return self.answer(200, gameboard.found(body))
+            if self.path == '/net/tv':  # (1.2.5) a TV's own connection dropped (told by Home once it's back)
+                return self.answer(200, netwatch.tv_drop(body))
         except ValueError as e:
             return self.answer(400, {'error': str(e)})
         self.answer(404, {'error': 'not here'})
@@ -1375,7 +1393,9 @@ class Server(http.server.ThreadingHTTPServer):
 
 
 def stopping(signum, frame):
-    """Told to stop (an update, a restart): what's in each file, and what was watched, noted on the drive first."""
+    """Told to stop (an update, a restart): what's in each file, and what was watched, noted on the drive first (and,
+    1.2.5, that it was stopped: the gap in the network's log is said as a stop, not as the Pi losing power)."""
+    netwatch.stopped()
     with items_lock:
         all_items = list(items.values())
     for it in all_items:
@@ -1390,6 +1410,7 @@ def main():
     say('Home media %s, answering on port %d' % (VERSION, PORT))
     if not TEST_ROOT:
         threading.Thread(target=announce, daemon=True).start()
+        threading.Thread(target=netwatch.run, name='net', daemon=True).start()  # (1.2.5) the home network's drops
     last_tidy = 0
     while True:  # never gives up: a problem is said in the log and looked at again
         try:

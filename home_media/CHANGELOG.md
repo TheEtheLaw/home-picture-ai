@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.2.5
+
+- A log of the home network's drops, told apart (`GET /net`, `GET /net?text=1`). Every 10 seconds the app looks at
+  the Pi's own connection, the router (a ping) and the internet (two well-known addresses outside, by number), and it
+  reads when the router's internet connection began from the router's UPnP, every ten minutes and after each drop.
+  Each drop is one line in its log and in `/data/net.json` (120 days): the router restarting, or not answering
+  without restarting; the internet out with the router on (its connection to the modem started over, or not); the
+  router's connection starting over with no drop seen; the Pi's own connection; a TV's own (`POST /net/tv`, from
+  Home); and when the app wasn't running (stopped, or without warning: the Pi lost power). No addresses are kept.
+
 ## 1.2.4
 
 - Game day's board keeps what each TV found for a game (`POST /gameday/found`, `GET /gameday/found?game=KEY`): each
