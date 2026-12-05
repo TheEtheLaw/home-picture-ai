@@ -19,5 +19,10 @@ Twice a day the grabber reads the matched channels' next two days; the TVs take 
 each channel's shows, two hours back to two days ahead, and the site they're from). The grabber itself is fetched on the
 first start (a few minutes) and brought up to date each day, with the channel data it uses, since the sites change.
 
+The TVs also say which channels of their providers they've shown on screen with no guide of their own (`POST /seen`,
+the same form): the channels in All and the providers' categories, beyond their own. Each is matched the same way; the
+new ones are read on their own a minute after they come (not everything again), then with the rest twice a day. The
+latest 400 are kept, and one not shown again in 30 days is let go.
+
 `GET /status` says how it stands; `GET /matches` lists what each channel was matched to and how sure it was, or why it
 wasn't. Only the home network's own devices are answered.

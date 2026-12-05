@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.1.0
+
+- The channels of the TVs' providers that they show on screen with no guide (All and the providers' categories, not
+  their own; `POST /seen`) are looked up too: each matched the same way, the new ones read on their own a minute after
+  they come (not everything again), then with the rest twice a day. The latest 400 are kept; one not shown again in 30
+  days is let go. `GET /status` says how many, and when shows last came (`shows_at`).
+
 ## 1.0.1
 
 - Local stations: matched by their call sign, in brackets or first ("FOX 11 (KTTV) Los Angeles", "KTLA Los Angeles"),

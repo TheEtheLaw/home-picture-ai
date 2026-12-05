@@ -7,6 +7,11 @@ made-up browser, no way around a site's checks): its words, its feed (East or We
 clear (well ahead of the next best), or there is none: no guide is better than another channel's. The grabber reads
 the matched channels' next two days twice a day, and the TVs take the shows (GET /programs). GET /matches lists what
 each channel was matched to and how sure, GET /status how it stands.
+
+(1.1.0) The TVs also say which channels of their providers they've shown on screen with no guide (POST /seen: All and
+the providers' categories, not their own): each is matched the same way and the new ones read on their own a minute
+after they come (not everything again), then with the rest twice a day. The latest 400 are kept; one not shown again
+in 30 days is let go.
 """
 import calendar
 import http.server
@@ -23,7 +28,7 @@ import unicodedata
 import urllib.parse
 import xml.etree.ElementTree as ET
 
-VERSION = '1.0.1'
+VERSION = '1.1.0'
 PORT = int(os.environ.get('HOME_GUIDE_PORT', 8767))
 DATA = os.environ.get('HOME_GUIDE_DATA', '/data')
 EPG = os.environ.get('HOME_GUIDE_EPG', os.path.join(DATA, 'epg'))
@@ -42,16 +47,21 @@ MATCH_LEAST = 0.8            # a match this good at least (1.0.1: 0.74 took "Spo
 MATCH_AHEAD = 0.06           # and this far ahead of the next best of another name
 KEEP_BACK, KEEP_AHEAD = 2 * 3600_000, 48 * 3600_000   # ms of shows kept around now
 DESC_MOST = 300
+SEEN_MOST = 400              # (1.1.0) channels the TVs showed (not their own) looked up at most: the latest kept
+SEEN_DAYS = 30               # one not shown again in this long is let go
+SEEN_SETTLE = 60             # s: new ones shown are matched and read this long after the first came (more come meanwhile)
 TEST = os.environ.get('HOME_GUIDE_TEST') == '1'
 GRAB_CMD = os.environ.get('HOME_GUIDE_GRAB')  # a test's stand-in for the grabber (a command line), else npm's
 
 lock = threading.Lock()
 work = threading.Event()     # something to do now (a TV's new list)
 state = {'state': 'starting', 'note': '', 'updated_at': 0, 'grabbed_at': 0, 'grab_s': 0, 'changed_at': 0,
-         'grab_note': '', 'index': 0}
+         'grab_note': '', 'index': 0, 'seen_changed_at': 0, 'seen_grabbed_at': 0, 'seen_note': ''}
 wanted = {}      # TV → {'at': s, 'channels': [{'key', 'name', 'source'}]}
 matches = {}     # key → {'name', 'site', 'site_id', 'site_name', 'lang', 'score'} or {'name', 'none': why}
 guide = {}       # key → [[start, stop, title, desc], ...]
+seen = {}        # (1.1.0) key → {'name', 'source', 'at'}: the channels the TVs showed on screen (not their own)
+seen_new = set() # the keys among them that came since the last reading of new ones
 index = []       # the listing sites' channels: (site, site_id, lang, name, tokens, feed, country)
 
 
@@ -318,14 +328,49 @@ def match_one(name, idx):
 
 
 def all_wanted():
-    """The channels every TV asked for, once each (by key)."""
+    """The channels every TV asked for, once each (by key), then (1.1.0) those they showed on screen."""
     out = {}
     with lock:
         for tv in wanted.values():
             for ch in tv.get('channels', []):
                 if ch.get('key') and ch['key'] not in out:
                     out[ch['key']] = ch
+        for k, ch in seen.items():
+            if k not in out:
+                out[k] = ch
     return out
+
+
+def prune_seen():
+    """(1.1.0) The channels shown on screen: one not shown again in SEEN_DAYS let go, the latest SEEN_MOST kept."""
+    now = time.time()
+    with lock:
+        for k in [k for k, v in seen.items() if now - v.get('at', 0) > SEEN_DAYS * 86400]:
+            seen.pop(k, None)
+        if len(seen) > SEEN_MOST:
+            for k in sorted(seen, key=lambda k: seen[k].get('at', 0))[:len(seen) - SEEN_MOST]:
+                seen.pop(k, None)
+        save_json('seen.json', seen)
+
+
+def match_new(keys):
+    """(1.1.0) The channels just shown on screen matched (those not matched before); the keys among them with a match."""
+    global index
+    if not index:
+        index = build_index()
+        state['index'] = len(index)
+    with lock:
+        todo = {k: dict(seen[k]) for k in keys if k in seen and k not in matches}
+    out = {}
+    for key, ch in todo.items():
+        m, why = match_one(ch.get('name', ''), index)
+        out[key] = dict(m, name=ch.get('name', '')) if m else {'name': ch.get('name', ''), 'none': why}
+    with lock:
+        matches.update(out)
+        save_json('matches.json', matches)
+        found = set(k for k in keys if 'site' in matches.get(k, {}))
+    say('channels shown on the TVs: %d new, %d of them matched to the listing sites' % (len(keys), len(found)))
+    return found
 
 
 def rematch():
@@ -333,6 +378,7 @@ def rematch():
     if not index:
         index = build_index()
         state['index'] = len(index)
+    prune_seen()
     want = all_wanted()
     out = {}
     for key, ch in want.items():
@@ -416,14 +462,17 @@ def esc(s):
     return (s or '').replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;').replace('"', '&quot;')
 
 
-def grab():
-    """The matched channels' next days read by the grabber, and their shows kept."""
+def grab(only=None):
+    """The matched channels' next days read by the grabber, and their shows kept. (1.1.0) {@code only}: just those (the
+    channels just shown on the TVs), their shows added to the rest."""
+    want = all_wanted()
     with lock:
-        picked = {k: m for k, m in matches.items() if 'site' in m}
+        picked = {k: m for k, m in matches.items() if 'site' in m and k in want and (only is None or k in only)}
     if not picked:
-        state['grab_note'] = 'no channel matched yet'
+        if only is None:
+            state['grab_note'] = 'no channel matched yet'
         return False
-    state['state'] = 'reading the guide (%d channels)' % len(picked)
+    state['state'] = 'reading the guide (%d channels%s)' % (len(picked), '' if only is None else ', just shown')
     lines = ['<?xml version="1.0" encoding="UTF-8"?>', '<channels>']
     for key, m in sorted(picked.items()):
         lines.append('  <channel site="%s" lang="%s" xmltv_id="%s" site_id="%s">%s</channel>' % (
@@ -444,21 +493,34 @@ def grab():
         cmd = ['npm', 'run', 'grab', '--', '--channels=' + chan_file, '--output=' + out_file, '--days=%d' % DAYS,
                '--maxConnections=2', '--timeout=30000']
         rc, out, err = run(cmd, cwd=EPG, timeout=3 * 3600, env=node_env())
-    state['grab_s'] = round(time.time() - t0)
+    took = round(time.time() - t0)
     if not os.path.isfile(out_file):
-        state['grab_note'] = 'the grabber wrote no guide (%s)' % (err.strip() or out.strip())[-200:]
-        say(state['grab_note'])
+        note = 'the grabber wrote no guide (%s)' % (err.strip() or out.strip())[-200:]
+        if only is None:
+            state['grab_note'] = note
+            state['grab_s'] = took
+        else:
+            state['seen_note'] = note
+        say(note)
         return False
     shows = read_guide(out_file)
     with lock:
-        guide.clear()
+        if only is None:
+            guide.clear()
         guide.update(shows)
-    save_json('guide.json', shows)
-    state['grabbed_at'] = time.time()
-    state['grab_note'] = '%d of %d channels have shows (%d shows)' % (
-        sum(1 for v in shows.values() if v), len(picked), sum(len(v) for v in shows.values()))
+        save_json('guide.json', guide)
+    if only is None:
+        state['grab_s'] = took
+        state['grabbed_at'] = time.time()
+        state['grab_note'] = '%d of %d channels have shows (%d shows)' % (
+            sum(1 for v in shows.values() if v), len(picked), sum(len(v) for v in shows.values()))
+        say('the guide read: ' + state['grab_note'] + ' in %d s' % took)
+    else:
+        state['seen_grabbed_at'] = time.time()
+        state['seen_note'] = '%d of %d channels just shown have shows (%d shows)' % (
+            sum(1 for v in shows.values() if v), len(picked), sum(len(v) for v in shows.values()))
+        say('the guide for the channels just shown read: ' + state['seen_note'] + ' in %d s' % took)
     save_json('state.json', state)
-    say('the guide read: ' + state['grab_note'] + ' in %d s' % state['grab_s'])
     return True
 
 
@@ -523,8 +585,18 @@ def worker():
                     grab()
             elif state['changed_at'] and now - state['changed_at'] >= SETTLE:
                 state['changed_at'] = 0
+                with lock:
+                    seen_new.clear()  # read with all of them
                 rematch()
                 grab()
+            elif state['seen_changed_at'] and now - state['seen_changed_at'] >= SEEN_SETTLE:
+                state['seen_changed_at'] = 0
+                with lock:
+                    keys = set(seen_new)
+                    seen_new.clear()
+                found = match_new(keys)
+                if found:
+                    grab(only=found)
             elif now - state['grabbed_at'] >= GRAB_EVERY and matches:
                 grab()
             state['state'] = 'ready' if guide else ('waiting for a TV\'s channels' if not wanted else 'ready (no shows yet)')
@@ -572,7 +644,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                                          'tvs': len(wanted), 'wanted': len(all_wanted_unlocked()), 'matched': n_match,
                                          'with_shows': sum(1 for v in guide.values() if v), 'index': state['index'],
                                          'updated_at': int(state['updated_at']), 'grabbed_at': int(state['grabbed_at']),
-                                         'grab_note': state['grab_note'], 'grab_s': state['grab_s'], 'sites': list(SITES)})
+                                         'grab_note': state['grab_note'], 'grab_s': state['grab_s'], 'sites': list(SITES),
+                                         'seen': len(seen), 'seen_grabbed_at': int(state['seen_grabbed_at']),
+                                         'shows_at': int(max(state['grabbed_at'], state['seen_grabbed_at'])),
+                                         'seen_note': state['seen_note']})
         if u.path == '/matches':
             with lock:
                 return self.answer(200, {'matches': matches})
@@ -626,6 +701,41 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 state['changed_at'] = time.time() - (SETTLE if TEST else 0)
                 work.set()
             return self.answer(200, {'kept': len(chans), 'changed': changed})
+        if u.path == '/seen':
+            # (1.1.0) Channels of a TV's providers it showed on screen with no guide (not its own): looked up too.
+            try:
+                j = json.loads(body)
+                chans = []
+                for ch in j.get('channels') or []:
+                    key, name = str(ch.get('key') or '')[:80], str(ch.get('name') or '')[:120]
+                    if not re.match(r'^[a-z0-9]{1,80}$', key) or not name.strip():
+                        continue
+                    chans.append({'key': key, 'name': name, 'source': str(ch.get('source') or '')[:40]})
+            except (ValueError, AttributeError, TypeError):
+                return self.answer(400, {'error': 'not a list of channels'})
+            now = time.time()
+            with lock:
+                theirs = all_wanted_unlocked()
+                fresh = 0
+                for ch in chans:
+                    k = ch['key']
+                    if k in theirs:
+                        continue
+                    if k not in seen:
+                        fresh += 1
+                        seen_new.add(k)
+                    seen[k] = {'name': ch['name'], 'source': ch['source'], 'at': now}
+                if len(seen) > SEEN_MOST:
+                    for k in sorted(seen, key=lambda k: seen[k].get('at', 0))[:len(seen) - SEEN_MOST]:
+                        seen.pop(k, None)
+                        seen_new.discard(k)
+                save_json('seen.json', seen)
+                total = len(seen)
+            if fresh:
+                if not state['seen_changed_at']:
+                    state['seen_changed_at'] = now - (SEEN_SETTLE if TEST else 0)
+                work.set()
+            return self.answer(200, {'kept': len(chans), 'new': fresh, 'seen': total})
         if u.path == '/grab' and TEST:
             state['changed_at'] = time.time() - SETTLE
             work.set()
@@ -634,6 +744,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 
 def all_wanted_unlocked():
+    """The TVs' own channels (the lock held)."""
     out = {}
     for tv in wanted.values():
         for ch in tv.get('channels', []):
@@ -658,8 +769,9 @@ def main():
     wanted.update({tv: w for tv, w in load_json('wanted.json', {}).items() if w.get('channels')})
     matches.update(load_json('matches.json', {}))
     guide.update(load_json('guide.json', {}))
+    seen.update({k: v for k, v in load_json('seen.json', {}).items() if isinstance(v, dict) and v.get('name')})
     st = load_json('state.json', {})
-    for k in ('updated_at', 'grabbed_at', 'grab_note', 'grab_s', 'index'):
+    for k in ('updated_at', 'grabbed_at', 'grab_note', 'grab_s', 'index', 'seen_grabbed_at', 'seen_note'):
         if k in st:
             state[k] = st[k]
     srv = Server(('0.0.0.0', PORT), Handler)
