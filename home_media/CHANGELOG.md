@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.3.0
+
+- Files for the TVs' own apps (`appfiles.py`): an app's films, recordings and pictures, put on the drive from the PC
+  (`PUT /files/<app>/<name>`; an `X-SHA256` header, when sent, must match what came in) and played to the TVs from
+  there (`GET` and `HEAD`, ranges work, so every jump is instant). Each app has its own folder in `app-files/` on the
+  drive, with every file's size and SHA-256 in its index (`GET /files/<app>/`), so the PC sends only what's missing or
+  changed; `DELETE` takes off one an app no longer uses. The home network only, as everything else; the app's own
+  clean-ups never touch these files.
+
 ## 1.2.5
 
 - A log of the home network's drops, told apart (`GET /net`, `GET /net?text=1`). Every 10 seconds the app looks at

@@ -24,6 +24,10 @@ Since 1.0.7 it also keeps the ad watch's recordings, from a TV whose recording i
 his own channels): each minute's file as the TV sends it (pictures, the sound's levels, the watch's notes; never a
 link), in home-recordings on the drive, REC_MAX at most with the oldest going first, and never at the expense of what
 the TVs play (the drive running low, recordings go before any film or episode). Nothing leaves the home network.
+
+Since 1.3.0 it keeps files for the TVs' own apps too (appfiles.py): an app's films, recordings and pictures, put on the
+drive from the PC and played to the TVs from there (GET, HEAD, PUT and DELETE /files/<app>/<name>, the home network
+only), each with its size and SHA-256 kept, so the PC sends only what's missing or changed.
 """
 import base64
 import hashlib
@@ -42,11 +46,12 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+import appfiles as appfilesmod
 import board as boardmod
 import net as netmod
 import previews
 
-VERSION = '1.2.5'
+VERSION = '1.3.0'
 PORT = 8766
 LABEL = 'HOMEMEDIA'
 TEST_ROOT = os.environ.get('HOME_MEDIA_TEST_ROOT')  # (tests off the Pi) a folder instead of the drive
@@ -327,6 +332,7 @@ def set_option(name, value):
 
 
 drive = Drive()
+appfiles = appfilesmod.AppFiles(MOUNT)  # (1.3.0) files for the TVs' own apps
 
 
 # ---- The files ----
@@ -1079,6 +1085,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         if not self.allowed():
             return
+        if self.path.startswith('/files/'):  # (1.3.0) files for the TVs' own apps
+            return self.files_get(head=False)
         if self.path == '/status':
             free, total = drive.free()
             with items_lock:
@@ -1218,6 +1226,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_HEAD(self):
         if not self.allowed():
             return
+        if self.path.startswith('/files/'):
+            return self.files_get(head=True)
         if self.path.startswith('/play/'):
             return self.play(head=True)
         self.send_response(404)
@@ -1264,6 +1274,89 @@ class Handler(http.server.BaseHTTPRequestHandler):
         except ValueError as e:
             return self.answer(400, {'error': str(e)})
         self.answer(404, {'error': 'not here'})
+
+    def do_PUT(self):
+        """(1.3.0) A file for one of the TVs' own apps, from the PC."""
+        if not self.allowed():
+            return
+        app, name, full = appfiles.split(self.path) if self.path.startswith('/files/') else (None, None, None)
+        if not name:
+            return self.answer(404 if app is None else 400, {'error': 'not a file name this app keeps'})
+        if not drive.ok:
+            return self.answer(503, {'error': 'no drive'})
+        try:
+            length = int(self.headers.get('Content-Length') or '')
+        except ValueError:
+            return self.answer(411, {'error': 'no length'})
+        free, _ = drive.free()
+        if free is not None and free < length + (2 << 30):
+            return self.answer(507, {'error': 'no room'})
+        code, info = appfiles.put(app, name, full, length, self.rfile, self.headers.get('X-SHA256'))
+        if code != 200:
+            self.close_connection = True
+        return self.answer(code, info)
+
+    def do_DELETE(self):
+        if not self.allowed():
+            return
+        app, name, full = appfiles.split(self.path) if self.path.startswith('/files/') else (None, None, None)
+        if not name:
+            return self.answer(404, {'error': 'not here'})
+        return self.answer(*appfiles.delete(app, name, full))
+
+    def files_get(self, head):
+        """(1.3.0) An app's index, or one of its files (ranges work, so every jump in a film is instant)."""
+        app, name, full = appfiles.split(self.path)
+        if app is None:
+            return self.answer(404, {'error': 'not here'})
+        if not drive.ok:
+            return self.answer(503, {'error': 'no drive'})
+        if name is None:
+            free, _ = drive.free()
+            return self.answer(200, {'version': VERSION, 'free': free, 'files': appfiles.listing(app)})
+        if not full or not os.path.isfile(full):
+            return self.answer(404, {'error': 'not here'})
+        size = os.path.getsize(full)
+        start, end, partial = 0, size - 1, False
+        rng = self.headers.get('Range')
+        if rng and size:
+            m = re.match(r'bytes=(\d*)-(\d*)', rng.strip())
+            if m and (m.group(1) or m.group(2)):
+                if m.group(1):
+                    start = int(m.group(1))
+                    if m.group(2):
+                        end = min(int(m.group(2)), size - 1)
+                else:
+                    start = max(0, size - int(m.group(2)))
+                partial = True
+            if start >= size or start > end:
+                self.send_response(416)
+                self.send_header('Content-Range', 'bytes */%d' % size)
+                self.send_header('Content-Length', '0')
+                self.end_headers()
+                return
+        ext = full.rsplit('.', 1)[-1].lower() if '.' in full else ''
+        self.send_response(206 if partial else 200)
+        self.send_header('Content-Type', appfilesmod.CTYPES.get(ext, 'application/octet-stream'))
+        self.send_header('Accept-Ranges', 'bytes')
+        self.send_header('Content-Length', str(end - start + 1 if size else 0))
+        if partial:
+            self.send_header('Content-Range', 'bytes %d-%d/%d' % (start, end, size))
+        self.end_headers()
+        if head or not size:
+            return
+        try:
+            with open(full, 'rb') as f:
+                f.seek(start)
+                left = end - start + 1
+                while left > 0:
+                    b = f.read(min(BLOCK, left))
+                    if not b:
+                        break
+                    self.wfile.write(b)
+                    left -= len(b)
+        except (BrokenPipeError, ConnectionResetError, TimeoutError):
+            pass
 
     def play(self, head):
         iid = self.path[len('/play/'):].split('?')[0].split('/')[0]

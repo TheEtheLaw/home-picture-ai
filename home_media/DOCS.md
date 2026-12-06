@@ -71,6 +71,13 @@ Only whether things answered is kept: no address of the home network or outside,
 UPnP needs to be on in the router (it is by default); without it, a drop of the router is kept without whether it
 restarted.
 
+## Files for the TVs' own apps
+
+Besides what Home plays, the drive keeps files for the TVs' own apps: the films, recordings and pictures an app plays
+from here, put on the drive from the PC. Each app has its own folder, with every file's size and SHA-256 kept, so the PC
+sends only what's missing or changed and the app can check what it reads. They stay until the PC takes them off: the
+clean-ups above never touch them, and they count against the drive's free space like anything else.
+
 ## What it keeps
 
 The files the TVs asked for, on the drive only, each with a small note of which parts are in. A watched episode goes
