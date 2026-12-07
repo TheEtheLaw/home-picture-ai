@@ -40,6 +40,15 @@ file (a few MB for a film) and go with it. Home asks for a YouTube video's too w
 the video's smallest file, which the app reads through the TV). A copy-protected file (DRM, as YouTube's films are) has
 none: its pictures can't be read but by the player its owner licenses, so the app says so and doesn't try.
 
+## The scene after a film's credits
+
+When a film has a scene after its credits (its subtitles show a line of dialogue long after the one before it, near the
+end), Home tells the app where that line is. As soon as the film is all in, the app finds where the scene starts from
+the film's own pictures: it looks at its key frames going back from that line, about every 3 seconds, till the credits
+show (a few dozen pictures at most, one at a time, below everything else). When the credits come, Home's card skips to
+5 seconds before the scene, with nothing left to look at on the TV. What it found is kept next to the file and goes with
+it.
+
 ## Game day's board
 
 Before one of your teams' games, Home looks at the pictures of the channels that may carry it, opening each channel's

@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.3.1
+
+- Where the scene after a film's credits starts, found as soon as the film is all in (`scene.py`). Home tells the app
+  where a line of dialogue comes long after the one before it near the film's end (`POST /scene`: the scene's first
+  line, and where the story's last one ended), from the subtitles it reads; the app looks at the film's own key frames
+  (its index's, as the picture previews), going back from that first line about every 3 seconds, till the credits show
+  (mostly dark, a little light in thin lines across several rows: words), twice running; the key frames between are
+  looked at one by one. Home asks what was found when the credits come (`GET /scene/<id>`) and lands 5 seconds before
+  the scene. A few dozen pictures at most, one at a time, below everything else on the Pi; kept beside the file
+  (`<id>.scene`) and gone with it. Asks left when the app starts again are looked for as before; a file ffprobe can't
+  read (twice) is said so and not looked at again.
+
 ## 1.3.0
 
 - Files for the TVs' own apps (`appfiles.py`): an app's films, recordings and pictures, put on the drive from the PC

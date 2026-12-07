@@ -28,6 +28,10 @@ the TVs play (the drive running low, recordings go before any film or episode). 
 Since 1.3.0 it keeps files for the TVs' own apps too (appfiles.py): an app's films, recordings and pictures, put on the
 drive from the PC and played to the TVs from there (GET, HEAD, PUT and DELETE /files/<app>/<name>, the home network
 only), each with its size and SHA-256 kept, so the PC sends only what's missing or changed.
+
+Since 1.3.1 it finds where the scene after a film's credits starts, as soon as the film is all in (scene.py): Home tells
+it where the scene's first line is (POST /scene), and asks what was found when the credits come (GET /scene/<id>), so
+its skip lands 5 seconds before the scene with nothing left to look at on the TV.
 """
 import base64
 import hashlib
@@ -50,8 +54,9 @@ import appfiles as appfilesmod
 import board as boardmod
 import net as netmod
 import previews
+import scene as scenemod
 
-VERSION = '1.3.0'
+VERSION = '1.3.1'
 PORT = 8766
 LABEL = 'HOMEMEDIA'
 TEST_ROOT = os.environ.get('HOME_MEDIA_TEST_ROOT')  # (tests off the Pi) a folder instead of the drive
@@ -523,6 +528,7 @@ class Item:
                     self.save(True)
                     self.cond.notify_all()
                     say('%s: all in (%s)' % (self.name, size_text(self.size)))
+                    finder.poke()  # (1.3.1) a scene after its credits asked about: looked for now
                     return
                 if not self.url:
                     self.state = 'waiting for its link'
@@ -734,11 +740,13 @@ class Item:
             except Exception as e:
                 say('%s: couldn\'t remove a file (%s)' % (self.name, type(e).__name__))
         maker.dropped(self)  # (1.1.0) its picture previews go with it
+        finder.dropped(self)  # (1.3.1) and where its scene after the credits starts
 
 
 items = {}
 items_lock = threading.Lock()
 maker = previews.Maker(say, items, items_lock)  # (1.1.0) the picture previews, one at a time
+finder = scenemod.Finder(say, items, items_lock, maker, DIR)  # (1.3.1) where the scene after a film's credits starts
 gameboard = boardmod.Board(say)  # (1.2.0) game day's board, shared by the TVs
 netwatch = netmod.Watcher(DATA, say)  # (1.2.5) the home network's drops
 
@@ -1103,6 +1111,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.rec_file()
         if self.path.startswith('/previews/'):
             return self.previews()
+        if self.path.startswith('/scene/'):  # (1.3.1) where the scene after a film's credits starts
+            iid = self.path[len('/scene/'):].split('?')[0]
+            with items_lock:
+                it = items.get(iid)
+            if it is None or it.gone:
+                return self.answer(404, {'error': 'not here'})
+            return self.answer(200, finder.answer(it))
         if self.path == '/tv/playing':
             return self.answer(200, gameboard.busy())
         if self.path.startswith('/gameday/'):
@@ -1271,6 +1286,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.answer(200, gameboard.found(body))
             if self.path == '/net/tv':  # (1.2.5) a TV's own connection dropped (told by Home once it's back)
                 return self.answer(200, netwatch.tv_drop(body))
+            if self.path == '/scene':  # (1.3.1) where to look for the scene after a film's credits
+                iid = str(body.get('id') or '')
+                with items_lock:
+                    it = items.get(iid)
+                if it is None or it.gone:
+                    return self.answer(404, {'error': 'not here'})
+                lines = body.get('lines')
+                a = finder.ask(it, lines if isinstance(lines, list) else [])
+                if a is None:
+                    raise ValueError('no first line to look for')
+                return self.answer(200, a)
         except ValueError as e:
             return self.answer(400, {'error': str(e)})
         self.answer(404, {'error': 'not here'})
@@ -1509,6 +1535,7 @@ def main():
         try:
             if drive.check():
                 load_items()
+                finder.resume()  # (1.3.1) asks from before the app started again
                 if time.time() - last_tidy > 600:
                     last_tidy = time.time()
                     tidy()
