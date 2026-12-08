@@ -113,6 +113,9 @@ Announced on the home network as `_homemedia._tcp`, port 8766.
   `{"id", "play", "size", "have", "complete", "state", "rate", ...}`.
 - `GET /play/<id>`: the file, with ranges (as a player asks for it). A part that isn't in yet is sent as soon as it
   comes in (the download goes there first); a TV waits at most a minute before its connection ends and it asks again.
+  While a TV plays, it comes first: what it needs next comes in at full speed; the rest of it and its show's next
+  episode, one at a time, at an allowance that halves whenever a read for the TV is slow; anything else waits (all at
+  full speed again 30 seconds after no TV plays).
 - `POST /done` with `{"key"}` or `{"id"}`: it's been watched; it stops coming in (a TV asking for it again starts it
   again). An episode then waits for `/moved_on`; a film goes the hours above after it was last played.
 - `POST /moved_on` with `{"show", "season", "episode"}`: that episode is a fifth of the way in; the show's watched

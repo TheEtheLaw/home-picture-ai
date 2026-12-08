@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.3.2
+
+- A TV playing comes first. While a TV plays from the Pi, what it needs next comes in at full speed (a part it's
+  waiting for, or the next 2 GB of its file); then, one at a time, the rest of what's playing and its show's next
+  episode, at an allowance that starts at 8 MB/s, halves whenever a read for the TV is slow (a quarter mebibyte taking
+  0.25 s or more), and grows by a quarter after 10 quick seconds; anything else waits ("waiting (a TV is playing)").
+  With no TV playing for 30 seconds, everything at full speed again. Before,
+  three 4K episodes coming in at once (about 36 MB/s onto a portable drive) made the one playing (about 80 Mbps)
+  pause on the TV.
+- A download's writes go onto the drive every 32 MiB (and out of memory, when no TV reads that file), never a pile the
+  drive takes all at once; a TV's next reads are asked of the drive 64 MiB at a time.
+- The next episode waits only for a file a TV played in the last 15 minutes (not for one left for another).
+
 ## 1.3.1
 
 - Where the scene after a film's credits starts, found as soon as the film is all in (`scene.py`). Home tells the app
