@@ -56,7 +56,7 @@ import net as netmod
 import previews
 import scene as scenemod
 
-VERSION = '1.3.3'
+VERSION = '1.3.4'
 PORT = 8766
 LABEL = 'HOMEMEDIA'
 TEST_ROOT = os.environ.get('HOME_MEDIA_TEST_ROOT')  # (tests off the Pi) a folder instead of the drive
@@ -70,18 +70,10 @@ BLOCK = 256 << 10          # read and written in quarter mebibytes
 AHEAD = 32 << 20           # a part wanted this close ahead of the download comes soon enough: no jump
 STAY = 4 << 20             # (1.0.9) a connection opened for a TV waiting reads this much before it jumps again
 LONG_WAIT = 5              # (1.0.9) a TV waiting this long (seconds) for a part is said in the log
-# (1.3.2) A TV playing comes first: what it reads, and the downloads beside it (Pacer).
-PLAYING_SECS = int(os.environ.get('HOME_MEDIA_PLAYING_SECS', 30))  # a TV read a file within this long: it's playing
-NEED_AHEAD = 2 << 30       # a played file's part this close ahead of where a TV reads is needed now: full speed
-NEED_SECS = int(os.environ.get('HOME_MEDIA_NEED_SECS', 600))  # (1.3.3) ... or this much of its running time, if more
-NEED_RATE = 20 << 20       # (1.3.3) ... a file whose running time isn't known yet taken as this many bytes a second
+# (1.3.4) One download at a time, at full speed (Queue): what a TV plays first.
+PLAYING_SECS = int(os.environ.get('HOME_MEDIA_PLAYING_SECS', 30))  # a TV read (or asked for) a file within this long: it's playing
 FLUSH = 32 << 20           # a download's writes put on the drive every 32 MiB (never a pile it takes all at once)
 READ_AHEAD = 64 << 20      # a TV's next reads asked of the drive this far ahead, in one go
-SLOW_READ = 0.25           # a read of a quarter mebibyte for a TV taking this long (s): the drive is busy for it
-PACE_START = 8 << 20       # bytes a second for the downloads beside a TV playing, at first
-PACE_MIN = 1 << 20         # ... at least (a slow read for the TV halves it)
-PACE_MAX = 64 << 20        # ... at most (10 s with no slow read: a quarter more)
-PACE_BURST = 4 << 20
 KEEP_FREE = int(os.environ.get('HOME_MEDIA_KEEP_FREE', 50 << 30))  # kept free on the drive (oldest unused go first)
 MIN_DRIVE = 100 << 30      # never formats anything smaller (a stray USB stick)
 WAIT = 60                  # a TV waits this long for a part before its connection ends (it asks again)
@@ -543,6 +535,7 @@ class Item:
                     self.cond.notify_all()
                     say('%s: all in (%s)' % (self.name, size_text(self.size)))
                     finder.poke()  # (1.3.1) a scene after its credits asked about: looked for now
+                    threading.Thread(target=wake_all, daemon=True).start()  # (1.3.4) the next one's turn at once
                     return
                 if not self.url:
                     self.state = 'waiting for its link'
@@ -558,8 +551,8 @@ class Item:
                 with self.cond:
                     self.cond.wait(5)  # woken at once when it's the one played (a TV asks for it)
                 continue
-            if self.ranges and pacer.turn(self, pos) == 'wait':
-                self.state = 'waiting (a TV is playing)'  # (1.3.2) one at a time beside a TV playing
+            if self.ranges and queue.turn(self) == 'wait':
+                self.state = 'waiting (one at a time)'  # (1.3.4) one download at a time
                 with self.cond:
                     self.cond.wait(5)
                 continue
@@ -638,12 +631,8 @@ class Item:
                     if self.prefetch and self.ranges and others_busy(self):
                         say('%s: one being played started coming in: this one (ahead of time) waits for it' % self.name)
                         return off  # one connection at a time: it goes on from here once that one is all in
-                    # (1.3.2) Beside a TV playing: its turn (one at a time) at the allowance; else it waits.
-                    how = pacer.turn(self, off)
-                    if how == 'wait' and self.ranges:
-                        return off
-                    if how != 'free':
-                        pacer.take(min(CHUNK, self.size - off), self)
+                    if self.ranges and queue.turn(self) == 'wait':
+                        return off  # (1.3.4) another file's turn now (one download at a time): on from here after it
                     end = min((c + 1) * CHUNK, self.size)
                     while off < end:
                         b = resp.read(min(BLOCK, end - off))
@@ -821,128 +810,62 @@ def read_ahead(fd, it, off, end):
     return max(upto, off + CHUNK)
 
 
-def need_ahead(it):
-    """(1.3.3) How far ahead of where a TV reads its file comes in at full speed (so it never lags for a part not in
-    yet): the next NEED_SECS of it at the file's own rate (its size over its running time, as ffprobe gave it for its
-    previews), never less than NEED_AHEAD; a file whose running time isn't known yet as if it ran at NEED_RATE. Beyond
-    that it's paced, and as the TV reads on, more of it comes inside again: the part a TV is about to read is never the
-    one held back."""
-    rate = NEED_RATE
-    p = maker.all.get(it.id)  # (not made here: only a file whose previews were looked at knows its running time)
-    info = p.info if p is not None else None
-    if info and info.get('duration', 0) > 60 and it.size:
-        rate = it.size / float(info['duration'])
-    return max(NEED_AHEAD, int(rate * NEED_SECS))
+def wake_all():
+    """(1.3.4) Every download waiting for its turn looks again now (one just finished)."""
+    with items_lock:
+        its = list(items.values())
+    for i in its:
+        with i.cond:
+            i.cond.notify_all()
 
 
-class Pacer:
-    """(1.3.2) A TV playing comes first (Dec 7, 19:08: Game of Thrones in 4K kept pausing on the Shield while the Pi
-    brought in three 4K episodes at once, about 36 MB/s onto its portable drive, beside the one playing at about 80
-    Mbps: the drive fell behind the TV's reads). While a TV plays from the Pi, what it needs next comes in at full speed
-    (a part it waits for, or its file's next NEED_AHEAD); then, one at a time, the rest of the episode playing and the
-    show's next episode, at an allowance that halves whenever a read for a TV is slow and grows again while they're
-    quick; anything else waits. No TV playing for PLAYING_SECS: all at full speed again. (1.3.3) What it needs next is
-    reckoned in time (need_ahead), and the previews and the scene finder wait too for any file but the one playing."""
+class Queue:
+    """(1.3.4) One download at a time, at full speed, nothing slowed. In turn: a file a TV is waiting on a part of; then
+    the file a TV is playing (the latest first); then its show's next episode; then the rest, the latest asked first.
+    Every other download waits ("waiting (one at a time)") and goes on from where it was once its turn comes. (Three 4K
+    episodes coming in at once made the one playing pause; 1.3.2 and 1.3.3 slowed the rest instead.)"""
 
     def __init__(self):
         self.lock = threading.Lock()
-        self.rate = float(PACE_START)
-        self.tokens = 0.0
-        self.t = time.time()
-        self.cut_at = 0.0
-        self.grown_at = 0.0
-        self.said_slow = 0.0
-        self.on = False
+        self.last = None
 
     def playing(self):
         now = time.time()
         with items_lock:
             return [i for i in items.values() if not i.gone and (i.readers > 0 or now - i.read_at < PLAYING_SECS)]
 
-    def turn(self, it, off):
-        """How this download goes now: 'free' (no TV playing, or a TV needs it now), 'paced' (its turn beside a TV
-        playing) or 'wait'."""
+    def turn(self, it):
+        """'go' (its turn now) or 'wait'."""
         played = self.playing()
-        self.note(played)
-        if not played or it.first_want() is not None:
-            return 'free'
-        if it in played and it.read_pos >= 0 and off < it.read_pos + need_ahead(it):
-            return 'free'
-
-        def rank(i):  # the one playing first, then its show's next episode; anything else waits
-            if i in played:
-                return 0
-            if i.prefetch and i.show and any(p.show == i.show for p in played):
-                return 1
-            return None
-
-        if rank(it) is None:
-            return 'wait'
         with items_lock:
             busy = [i for i in items.values() if not i.gone and not i.dropped and not i.watched and i.url
-                    and i.thread is not None and i.thread.is_alive() and not i.complete() and rank(i) is not None]
+                    and i.thread is not None and i.thread.is_alive() and not i.complete()]
         if it not in busy:
             busy.append(it)
+        shows = {p.show for p in played if p.show}
+
+        def rank(i):
+            if i.first_want() is not None:
+                return 0  # a TV waits for a part of it now
+            if i in played:
+                return 1
+            if i.prefetch and i.show and i.show in shows:
+                return 2  # the next episode of what's playing
+            return 3
+
         best = min(busy, key=lambda i: (rank(i), -i.last_used))
-        return 'paced' if best is it else 'wait'
-
-    def note(self, played):
-        on = bool(played)
-        if on == self.on:
-            return
         with self.lock:
-            if on == self.on:
-                return
-            self.on = on
-            if on:
-                self.rate, self.tokens, self.t, self.grown_at = float(PACE_START), 0.0, time.time(), time.time()
-        if on:
-            say('a TV is playing %s: what it needs comes first; the other downloads one at a time beside it, %s/s at first'
-                % (played[0].name, size_text(PACE_START)))
-        else:
-            say('no TV playing: the downloads at full speed again')
-
-    def take(self, n, it):
-        """Waits for {@code n} bytes of the allowance (less if the TV stops playing or the file goes)."""
-        while not it.gone and not it.dropped:
-            with self.lock:
-                now = time.time()
-                if now - max(self.cut_at, self.grown_at) >= 10 and self.rate < PACE_MAX:
-                    self.rate = min(float(PACE_MAX), self.rate * 1.25)
-                    self.grown_at = now
-                self.tokens = min(float(PACE_BURST), self.tokens + (now - self.t) * self.rate)
-                self.t = now
-                if self.tokens >= n:
-                    self.tokens -= n
-                    return
-                need = (n - self.tokens) / self.rate
-            time.sleep(min(0.5, need))
-            if not self.on:
-                return
-
-    def slow(self, took, it):
-        """A read for a TV was slow: the downloads beside it halve (once in 3 s at most)."""
-        if not self.on:
-            return
-        with self.lock:
-            now = time.time()
-            if now - self.cut_at < 3:
-                return
-            self.cut_at = now
-            self.rate = max(float(PACE_MIN), self.rate / 2)
-            self.tokens = 0.0
-            rate = self.rate
-            tell = now - self.said_slow >= 30
-            if tell:
-                self.said_slow = now
-        if tell:
-            say('%s: a read for the TV took %.1f s: the downloads beside it slow to %s/s' % (it.name, took, size_text(rate)))
+            changed = best is not self.last
+            self.last = best
+        if changed and len(busy) > 1:
+            say('%s: its turn to come in (one download at a time; %d waiting)' % (best.name, len(busy) - 1))
+        return 'go' if best is it else 'wait'
 
 
-pacer = Pacer()
+queue = Queue()
 # (1.3.3) While a TV plays, the previews and the scene finder work on the file playing only (another episode's
 # previews were made from the drive while one played in 4K): every other file's wait.
-maker.tv_files = finder.tv_files = lambda: {i.id for i in pacer.playing()}
+maker.tv_files = finder.tv_files = lambda: {i.id for i in queue.playing()}
 
 
 def item_id(key):
@@ -1650,11 +1573,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         asked = read_ahead(fd, it, off, end)
                     c_end = min(((off // CHUNK) + 1) * CHUNK, end + 1)
                     while off < c_end:
-                        t0 = time.time()
                         b = os.pread(fd, min(BLOCK, c_end - off), off)
-                        took = time.time() - t0
-                        if took >= SLOW_READ:
-                            pacer.slow(took, it)
                         if not b:
                             raise IOError('short read')
                         self.wfile.write(b)

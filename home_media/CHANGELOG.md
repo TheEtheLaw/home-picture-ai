@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.3.4
+
+- One download at a time, at full speed, nothing slowed. In turn: a file a TV is waiting on a part of; the file a TV
+  is playing (the latest first); its show's next episode; then the rest, the latest asked first. Every other download
+  waits ("waiting (one at a time)") and goes on from where it was once its turn comes; the next one starts the moment
+  one is all in. The slowing of 1.3.2 and 1.3.3 (an allowance, a full-speed part reckoned in time) is gone.
+
 ## 1.3.3
 
 - What a TV playing needs next is reckoned in time: the next 10 minutes of its file at the file's own rate (its size
