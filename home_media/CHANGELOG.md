@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.3.3
+
+- What a TV playing needs next is reckoned in time: the next 10 minutes of its file at the file's own rate (its size
+  over its running time), never less than 2 GB, at full speed; a file whose running time isn't known yet is taken as
+  20 MB/s (12 GB). Only beyond that is the rest of it paced, and as the TV reads on, more of it comes inside again.
+- While a TV plays, the picture previews and the scene finder work on the file playing only; every other file's wait
+  (before, another episode's previews were made from the drive while one played in 4K).
+- A file a TV asks for to play now counts as playing from the ask: a new title right after another isn't held back
+  for 30 seconds (Home, seeing nothing come in, had played it straight from the source).
+- A file's link let go or replaced stops its connection at once (the download goes on with the new one).
+- `POST /test/forget` with `{"id"}` (for checks): a file's link let go, as when the app starts again; Home sends it
+  again while it plays.
+
 ## 1.3.2
 
 - A TV playing comes first. While a TV plays from the Pi, what it needs next comes in at full speed (a part it's

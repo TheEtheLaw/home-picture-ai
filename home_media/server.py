@@ -56,7 +56,7 @@ import net as netmod
 import previews
 import scene as scenemod
 
-VERSION = '1.3.2'
+VERSION = '1.3.3'
 PORT = 8766
 LABEL = 'HOMEMEDIA'
 TEST_ROOT = os.environ.get('HOME_MEDIA_TEST_ROOT')  # (tests off the Pi) a folder instead of the drive
@@ -73,6 +73,8 @@ LONG_WAIT = 5              # (1.0.9) a TV waiting this long (seconds) for a part
 # (1.3.2) A TV playing comes first: what it reads, and the downloads beside it (Pacer).
 PLAYING_SECS = int(os.environ.get('HOME_MEDIA_PLAYING_SECS', 30))  # a TV read a file within this long: it's playing
 NEED_AHEAD = 2 << 30       # a played file's part this close ahead of where a TV reads is needed now: full speed
+NEED_SECS = int(os.environ.get('HOME_MEDIA_NEED_SECS', 600))  # (1.3.3) ... or this much of its running time, if more
+NEED_RATE = 20 << 20       # (1.3.3) ... a file whose running time isn't known yet taken as this many bytes a second
 FLUSH = 32 << 20           # a download's writes put on the drive every 32 MiB (never a pile it takes all at once)
 READ_AHEAD = 64 << 20      # a TV's next reads asked of the drive this far ahead, in one go
 SLOW_READ = 0.25           # a read of a quarter mebibyte for a TV taking this long (s): the drive is busy for it
@@ -631,6 +633,8 @@ class Item:
                         return None
                     if self.dropped or self.watched:
                         return off
+                    if self.url != url:
+                        return off  # (1.3.3) its link was let go or replaced: on from here with the new one
                     if self.prefetch and self.ranges and others_busy(self):
                         say('%s: one being played started coming in: this one (ahead of time) waits for it' % self.name)
                         return off  # one connection at a time: it goes on from here once that one is all in
@@ -817,13 +821,28 @@ def read_ahead(fd, it, off, end):
     return max(upto, off + CHUNK)
 
 
+def need_ahead(it):
+    """(1.3.3) How far ahead of where a TV reads its file comes in at full speed (so it never lags for a part not in
+    yet): the next NEED_SECS of it at the file's own rate (its size over its running time, as ffprobe gave it for its
+    previews), never less than NEED_AHEAD; a file whose running time isn't known yet as if it ran at NEED_RATE. Beyond
+    that it's paced, and as the TV reads on, more of it comes inside again: the part a TV is about to read is never the
+    one held back."""
+    rate = NEED_RATE
+    p = maker.all.get(it.id)  # (not made here: only a file whose previews were looked at knows its running time)
+    info = p.info if p is not None else None
+    if info and info.get('duration', 0) > 60 and it.size:
+        rate = it.size / float(info['duration'])
+    return max(NEED_AHEAD, int(rate * NEED_SECS))
+
+
 class Pacer:
     """(1.3.2) A TV playing comes first (Dec 7, 19:08: Game of Thrones in 4K kept pausing on the Shield while the Pi
     brought in three 4K episodes at once, about 36 MB/s onto its portable drive, beside the one playing at about 80
     Mbps: the drive fell behind the TV's reads). While a TV plays from the Pi, what it needs next comes in at full speed
     (a part it waits for, or its file's next NEED_AHEAD); then, one at a time, the rest of the episode playing and the
     show's next episode, at an allowance that halves whenever a read for a TV is slow and grows again while they're
-    quick; anything else waits. No TV playing for PLAYING_SECS: all at full speed again."""
+    quick; anything else waits. No TV playing for PLAYING_SECS: all at full speed again. (1.3.3) What it needs next is
+    reckoned in time (need_ahead), and the previews and the scene finder wait too for any file but the one playing."""
 
     def __init__(self):
         self.lock = threading.Lock()
@@ -847,7 +866,7 @@ class Pacer:
         self.note(played)
         if not played or it.first_want() is not None:
             return 'free'
-        if it in played and it.read_pos >= 0 and off < it.read_pos + NEED_AHEAD:
+        if it in played and it.read_pos >= 0 and off < it.read_pos + need_ahead(it):
             return 'free'
 
         def rank(i):  # the one playing first, then its show's next episode; anything else waits
@@ -921,6 +940,9 @@ class Pacer:
 
 
 pacer = Pacer()
+# (1.3.3) While a TV plays, the previews and the scene finder work on the file playing only (another episode's
+# previews were made from the drive while one played in 4K): every other file's wait.
+maker.tv_files = finder.tv_files = lambda: {i.id for i in pacer.playing()}
 
 
 def item_id(key):
@@ -960,6 +982,13 @@ def get(body):
             say('%s: asked for%s' % (name, ' (ahead of time)' if it.prefetch else ''))
         elif not body.get('prefetch'):
             it.prefetch = False  # it's playing now
+        if not it.prefetch:
+            # (1.3.3) A TV asking for a file to play now counts as playing it from now (before its first read): beside
+            # the one it played a moment ago, it isn't held back (1.3.2 held a new title back for 30 s, and Home, seeing
+            # nothing come in, played it straight from the source instead).
+            it.read_at = time.time()
+            if it.read_pos < 0:
+                it.read_pos = 0
         show = str(body.get('show') or '')[:20]
         if show and not it.show:
             it.show = show
@@ -978,6 +1007,21 @@ def get(body):
     it.start()
     it.save_soon()
     return it.summary()
+
+
+def forget_link(body):
+    """(1.3.3, a check's) A file's link let go, as the app starting again lets every link go (Dec 7, 19:36: the update
+    to 1.3.2 did, while S1E5 played): its download waits for a TV to send it again, as Home 3.24 does on its own."""
+    iid = str(body.get('id') or '')
+    with items_lock:
+        it = items.get(iid)
+    if not it or it.complete():
+        return {'ok': False}
+    with it.cond:
+        it.url = None
+        it.cond.notify_all()
+    say('%s: its link let go (a check asked)' % it.name)
+    return {'ok': True}
 
 
 def done(body):
@@ -1452,6 +1496,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.answer(200, gameboard.found(body))
             if self.path == '/net/tv':  # (1.2.5) a TV's own connection dropped (told by Home once it's back)
                 return self.answer(200, netwatch.tv_drop(body))
+            if self.path == '/test/forget':  # (1.3.3) a check: a file's link let go, as when the app starts again
+                return self.answer(200, forget_link(body))
             if self.path == '/scene':  # (1.3.1) where to look for the scene after a film's credits
                 iid = str(body.get('id') or '')
                 with items_lock:

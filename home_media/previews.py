@@ -749,6 +749,7 @@ class Maker:
         self.say = say
         self.items = items
         self.items_lock = items_lock
+        self.tv_files = lambda: set()  # (1.3.3) the ids of the files TVs are playing (set by the server)
         self.all = {}             # id: Previews
         self.lock = threading.Lock()
         self.wake = threading.Event()
@@ -809,10 +810,13 @@ class Maker:
     def pick(self):
         with self.lock:
             ps = sorted(self.all.values(), key=lambda q: -q.asked)
+        busy = self.tv_files()
         for p in ps:
             it = p.it
             if it.gone or not it.size or p.why:
                 continue
+            if busy and it.id not in busy:
+                continue  # (1.3.3) a TV is playing another file: this one's previews wait (the drive is the TV's)
             fd = None
             try:
                 fd, read = _reader(it)

@@ -291,6 +291,7 @@ class Finder:
         self.busy = None          # the Frames being looked at (let go of when its file goes)
         self.resumed = False
         self.unread = {}          # id: (ffprobe's tries that couldn't read it, the last one's time)
+        self.tv_files = lambda: set()  # (1.3.3) the ids of the files TVs are playing (set by the server)
 
     def path(self, iid):
         # Not ".json": the app's clean-up takes a ".json" with no file of its own for a leftover.
@@ -439,10 +440,13 @@ class Finder:
         """The next first line to look for: of a file that's all in, its length and index known (as the previews')."""
         with self.lock:
             asks = list(self.asks.items())
+        busy = self.tv_files()
         for iid, a in asks:
             left = [x for x in a['lines'] if str(x[0]) not in a.get('found', {})]
             if not left:
                 continue
+            if busy and iid not in busy:
+                continue  # (1.3.3) a TV is playing another file: this one waits (the drive is the TV's)
             with self.items_lock:
                 it = self.items.get(iid)
             if it is None or it.gone or not it.complete():
