@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.3.5
+
+- Game day's board keeps the TVs' marks on sources that came back as another channel (Home 3.66: a provider's fresh
+  stream of a channel sent another channel, and he left it within a minute). `POST /gameday/marks` takes a TV's marks
+  (each source by its key only, a provider's account id and the channel's id there, with how many times and when) and
+  answers every TV's; `GET /gameday/marks` gives every TV's; `POST /gameday/marks/clear` lets one go (for checks). A
+  source's marks last 30 days from its last. Kept on the Pi's storage (marks.json in the app's data), so a restart keeps
+  them. Never a channel's name or a link.
+
 ## 1.3.4
 
 - One download at a time, at full speed, nothing slowed. In turn: a file a TV is waiting on a part of; the file a TV

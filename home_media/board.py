@@ -21,11 +21,20 @@ another TV opens its channels).
   GET  /gameday/found?game=KEY: every TV's latest finds for a game, so a TV turned on mid-game (or one that restarted)
                     has them at once instead of reading every provider's whole guide again (a couple of minutes).
 
+  POST /gameday/marks {tv, name, marks: [{key, count, first, last}]}: (1.3.5) a TV's marks on sources that came back
+                    as another channel (Home 3.66: a provider's fresh stream of a channel that sent another one, and
+                    he left it within a minute): each source's count and last taken the larger, its first the earlier;
+                    the answer is every TV's ({marks}). A source's marks last 30 days from its last.
+  GET  /gameday/marks: every TV's marks.
+  POST /gameday/marks/clear {tv, key}: (1.3.5, for checks) a source's marks let go.
+
 Kept in memory only: a restart starts it empty, and the TVs say again what they play within a minute (and what they
-found, at their next look for a game's channels). Only keys: a provider's account id, a channel's id, a game's key (and
+found, at their next look for a game's channels). (1.3.5) The marks are kept on the Pi's own storage (marks.json in its
+app data), so a restart keeps them. Only keys: a provider's account id, a channel's id, a game's key (and
 why a channel is the game's, the guide's show); never a link, a channel's name or a sign-in.
 """
 import base64
+import json
 import os
 import re
 import threading
@@ -39,6 +48,9 @@ GAME_KEEP = 18 * 3600      # a game's looks kept this long after its last
 PIC_MAX = 48               # pictures kept (each a channel showing the game), the oldest going first
 PIC_BYTES = 2 << 20        # one picture at most
 FOUND_MAX = 3000           # (1.2.4) one TV's finds for a game at most
+MARKS_MAX = 500            # (1.3.5) sources with marks kept at most (the one marked longest ago let go first)
+MARK_MS = 30 * 86400 * 1000  # (1.3.5) a source's marks last this long from its last one (ms)
+MARK_KEY = re.compile(r'^[A-Za-z0-9._-]{1,40}:[A-Za-z0-9._-]{1,40}$')  # a provider's account id and a channel's id there
 KEY = re.compile(r'^[A-Za-z0-9:._|+-]{1,120}$')
 TV = re.compile(r'^[A-Za-z0-9._-]{1,60}$')
 
@@ -89,9 +101,11 @@ def _num(v, lo, hi, default=0.0):
 
 
 class Board:
-    def __init__(self, say, clock=time.time):
+    def __init__(self, say, clock=time.time, marks_path=None):
         self.say = say
         self.clock = clock
+        self.marks_path = marks_path  # (1.3.5) where the marks are kept (None: memory only, as in the tests)
+        self.marks = {}               # (1.3.5) key -> {'count', 'first', 'last'} (ms since 1970)
         self.lock = threading.Lock()
         self.boot = os.urandom(6).hex()
         self.playing = {}        # tv -> {'name', 'accts': set, 'until'}
@@ -99,6 +113,7 @@ class Board:
         self.games = {}          # game -> {'last': t, 'looks': [look...]}
         self.pics = OrderedDict()  # n -> jpeg bytes
         self.serial = 0
+        self._load_marks()
 
     # ---- What the TVs play ----
 
@@ -265,3 +280,116 @@ class Board:
             lists = [dict(v, chans=[dict(c) for c in v['chans']]) for v in (g.get('found', {}).values() if g else [])]
         lists.sort(key=lambda v: v['at'])
         return {'board': self.boot, 'lists': lists}
+
+    # ---- (1.3.5) Marks: sources that came back as another channel (Home 3.66) ----
+
+    def _mark_in(self, m, now_ms):
+        """One mark as told (or kept): (key, count, first, last), or None when it isn't one or it's 30 days old."""
+        if not isinstance(m, dict):
+            return None
+        key = m.get('key')
+        if not isinstance(key, str) or not MARK_KEY.match(key):
+            return None
+        count = _int(m.get('count'), 0, 1000)
+        last = _int(m.get('last'), 0, 1 << 62)
+        first = _int(m.get('first'), 0, 1 << 62, last)
+        if count < 1 or last <= 0 or now_ms - last >= MARK_MS:
+            return None
+        if first <= 0 or first > last:
+            first = last
+        return key, count, first, last
+
+    def _take(self, marks, now_ms):
+        """Marks taken in (under the lock): how many sources are new here or have a higher count or a later last."""
+        changed = 0
+        for m in marks:
+            x = self._mark_in(m, now_ms)
+            if x is None:
+                continue
+            key, count, first, last = x
+            e = self.marks.get(key)
+            if e is None or now_ms - e['last'] >= MARK_MS:
+                self.marks[key] = {'count': count, 'first': first, 'last': last}
+                changed += 1
+                continue
+            more = False
+            if count > e['count']:
+                e['count'] = count
+                more = True
+            if last > e['last']:
+                e['last'] = last
+                more = True
+            if first < e['first']:
+                e['first'] = first
+            if more:
+                changed += 1
+        for key in [k for k, e in self.marks.items() if now_ms - e['last'] >= MARK_MS]:
+            del self.marks[key]
+        while len(self.marks) > MARKS_MAX:
+            del self.marks[min(self.marks, key=lambda k: self.marks[k]['last'])]
+        return changed
+
+    def _marks_list(self, now_ms):
+        return [{'key': k, 'count': e['count'], 'first': e['first'], 'last': e['last']}
+                for k, e in sorted(self.marks.items()) if now_ms - e['last'] < MARK_MS]
+
+    def _load_marks(self):
+        if not self.marks_path:
+            return
+        try:
+            with open(self.marks_path, encoding='utf-8') as f:
+                kept = json.load(f)
+            if isinstance(kept, list):
+                self._take(kept, int(self.clock() * 1000))
+        except FileNotFoundError:
+            pass
+        except Exception as e:
+            self.say('marks: the kept ones couldn\'t be read (%s): none' % type(e).__name__)
+
+    def _save_marks(self):
+        """Under the lock: the marks onto the Pi's storage (a whole new file, then put in place)."""
+        if not self.marks_path:
+            return
+        try:
+            tmp = self.marks_path + '.new'
+            with open(tmp, 'w', encoding='utf-8') as f:
+                json.dump(self._marks_list(int(self.clock() * 1000)), f)
+            os.replace(tmp, self.marks_path)
+        except Exception as e:
+            self.say('marks: not kept on the drive (%s)' % type(e).__name__)
+
+    def tell_marks(self, body):
+        """(1.3.5) A TV's marks taken in; every TV's back."""
+        name = _name(body.get('name'))
+        _tv(body.get('tv'))
+        marks = body.get('marks')
+        if marks is None:
+            marks = []
+        if not isinstance(marks, list) or len(marks) > MARKS_MAX:
+            raise ValueError('its marks')
+        now_ms = int(self.clock() * 1000)
+        with self.lock:
+            changed = self._take(marks, now_ms)
+            if changed:
+                self._save_marks()
+            out = self._marks_list(now_ms)
+        if changed:
+            self.say('marks: %s marked %d source%s anew or again; %d marked in all' % (name, changed, '' if changed == 1 else 's', len(out)))
+        return {'marks': out}
+
+    def marks_all(self):
+        """(1.3.5) Every TV's marks."""
+        with self.lock:
+            return {'marks': self._marks_list(int(self.clock() * 1000))}
+
+    def clear_mark(self, body):
+        """(1.3.5, for checks) A source's marks let go."""
+        _tv(body.get('tv'))
+        key = body.get('key')
+        if not isinstance(key, str) or not MARK_KEY.match(key):
+            raise ValueError('its key')
+        with self.lock:
+            had = self.marks.pop(key, None) is not None
+            if had:
+                self._save_marks()
+        return {'cleared': had}

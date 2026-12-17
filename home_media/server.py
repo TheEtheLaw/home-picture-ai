@@ -56,7 +56,7 @@ import net as netmod
 import previews
 import scene as scenemod
 
-VERSION = '1.3.4'
+VERSION = '1.3.5'
 PORT = 8766
 LABEL = 'HOMEMEDIA'
 TEST_ROOT = os.environ.get('HOME_MEDIA_TEST_ROOT')  # (tests off the Pi) a folder instead of the drive
@@ -769,7 +769,7 @@ items = {}
 items_lock = threading.Lock()
 maker = previews.Maker(say, items, items_lock)  # (1.1.0) the picture previews, one at a time
 finder = scenemod.Finder(say, items, items_lock, maker, DIR)  # (1.3.1) where the scene after a film's credits starts
-gameboard = boardmod.Board(say)  # (1.2.0) game day's board, shared by the TVs
+gameboard = boardmod.Board(say, marks_path=os.path.join(DATA, 'marks.json'))  # (1.2.0) game day's board, shared by the TVs; (1.3.5) its marks kept
 netwatch = netmod.Watcher(DATA, say)  # (1.2.5) the home network's drops
 
 
@@ -1269,7 +1269,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def gameday_get(self):
         """(1.2.0) Game day's board: GET /gameday/looks?game=KEY&since=N, a game's looks; GET /gameday/pic/N.jpg, one's
-        picture; (1.2.4) GET /gameday/found?game=KEY, every TV's finds for a game."""
+        picture; (1.2.4) GET /gameday/found?game=KEY, every TV's finds for a game; (1.3.5) GET /gameday/marks, every
+        TV's marks on sources that came back as another channel."""
         path, _, query = self.path[len('/gameday/'):].partition('?')
         if path == 'looks':
             q = urllib.parse.parse_qs(query)
@@ -1277,6 +1278,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.answer(200, gameboard.looks((q.get('game') or [''])[0], (q.get('since') or ['0'])[0]))
             except ValueError as e:
                 return self.answer(400, {'error': str(e)})
+        if path == 'marks':  # (1.3.5) every TV's marks on sources that came back as another channel
+            return self.answer(200, gameboard.marks_all())
         if path == 'found':  # (1.2.4) every TV's finds for a game
             q = urllib.parse.parse_qs(query)
             try:
@@ -1417,6 +1420,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.answer(200, gameboard.look(body))
             if self.path == '/gameday/found':  # (1.2.4) what a TV found for a game
                 return self.answer(200, gameboard.found(body))
+            if self.path == '/gameday/marks':  # (1.3.5) a TV's marks on sources that came back as another channel
+                return self.answer(200, gameboard.tell_marks(body))
+            if self.path == '/gameday/marks/clear':  # (1.3.5) a check: a source's marks let go
+                return self.answer(200, gameboard.clear_mark(body))
             if self.path == '/net/tv':  # (1.2.5) a TV's own connection dropped (told by Home once it's back)
                 return self.answer(200, netwatch.tv_drop(body))
             if self.path == '/test/forget':  # (1.3.3) a check: a file's link let go, as when the app starts again
