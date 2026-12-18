@@ -52,12 +52,13 @@ import urllib.request
 
 import appfiles as appfilesmod
 import board as boardmod
+import imdbdaily as imdbmod
 import net as netmod
 import previews
 import scene as scenemod
 import tubehist as tubehistmod
 
-VERSION = '1.3.6'
+VERSION = '1.3.7'
 PORT = 8766
 LABEL = 'HOMEMEDIA'
 TEST_ROOT = os.environ.get('HOME_MEDIA_TEST_ROOT')  # (tests off the Pi) a folder instead of the drive
@@ -773,6 +774,7 @@ finder = scenemod.Finder(say, items, items_lock, maker, DIR)  # (1.3.1) where th
 gameboard = boardmod.Board(say, marks_path=os.path.join(DATA, 'marks.json'))  # (1.2.0) game day's board, shared by the TVs; (1.3.5) its marks kept
 tubehistory = tubehistmod.History(os.path.join(DATA, 'tube-history.json'), say)  # (1.3.6) his own Tube history, for the TVs
 netwatch = netmod.Watcher(DATA, say)  # (1.2.5) the home network's drops
+imdb = imdbmod.Daily(os.path.join(DATA, 'imdb'), say)  # (1.3.7) IMDb's own ratings, from its daily files
 
 
 def others_busy(me):
@@ -1225,6 +1227,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(b)
 
+    def imdb_get(self):
+        """(1.3.7) IMDb's own ratings from its daily files: /imdb/title/ID (a title's), /imdb/episodes/ID (every rated
+        episode of a show, by season), /imdb/status (which day's files, how many)."""
+        path = self.path[len('/imdb/'):].split('?')[0]
+        if path == 'status':
+            return self.answer(200, dict(imdb.status(), version=VERSION))
+        kind, _, tt = path.partition('/')
+        if kind == 'title':
+            return self.answer(*imdb.title(tt))
+        if kind == 'episodes':
+            return self.answer(*imdb.episodes(tt))
+        return self.answer(404, {'error': 'no such ask'})
+
     def do_GET(self):
         if not self.allowed():
             return
@@ -1259,6 +1274,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.answer(200, gameboard.busy())
         if self.path.startswith('/gameday/'):
             return self.gameday_get()
+        if self.path.startswith('/imdb/'):  # (1.3.7) IMDb's own ratings, from its daily files
+            return self.imdb_get()
         if self.path == '/net' or self.path.startswith('/net?'):  # (1.2.5) the home network's drops
             if 'text=1' in self.path.partition('?')[2].split('&'):
                 b = netwatch.text().encode()
@@ -1682,6 +1699,7 @@ def main():
     if not TEST_ROOT:
         threading.Thread(target=announce, daemon=True).start()
         threading.Thread(target=netwatch.run, name='net', daemon=True).start()  # (1.2.5) the home network's drops
+        threading.Thread(target=imdb.run, name='imdb', daemon=True).start()  # (1.3.7) IMDb's daily files, read once a day
     last_tidy = 0
     while True:  # never gives up: a problem is said in the log and looked at again
         try:

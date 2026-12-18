@@ -87,6 +87,15 @@ from here, put on the drive from the PC. Each app has its own folder, with every
 sends only what's missing or changed and the app can check what it reads. They stay until the PC takes them off: the
 clean-ups above never touch them, and they count against the drive's free space like anything else.
 
+## IMDb's own ratings
+
+IMDb makes two files once a day for personal use: every title's rating, and every episode's show, season and number.
+The app looks for new ones every 6 hours and, when IMDb has made them, downloads them (about 65 MB) and reads them
+into a small file of its own (about 90 MB, in the app's data), so the TVs can ask for a title's rating
+(`GET /imdb/title/ID`) or every rated episode of a show by season (`GET /imdb/episodes/ID`) without reading IMDb's
+pages, which can ask a TV to solve a picture puzzle. `GET /imdb/status` says which day's files it has. The TVs ask
+IMDb's own pages first and come here when IMDb turns them away.
+
 ## What it keeps
 
 The files the TVs asked for, on the drive only, each with a small note of which parts are in. A watched episode goes

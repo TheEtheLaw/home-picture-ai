@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.3.7
+
+- IMDb's own ratings for the TVs, from IMDb's daily files (Home 3.86): every title's rating and every episode's show,
+  season and number, which IMDb makes once a day for personal use. Looked for every 6 hours; downloaded (about 65 MB)
+  only when IMDb has made new ones, and read into an SQLite file in the app's data (about 90 MB), swapped in whole.
+  `GET /imdb/title/ID` answers a title's rating and votes; `GET /imdb/episodes/ID` every rated episode of a show, by
+  season and number; `GET /imdb/status` which day's files it has and how many. The TVs read IMDb's own pages first and
+  ask here when IMDb's site turns them away (its check asked the Shield for a picture puzzle).
+
 ## 1.3.6
 
 - His Tube history, kept for the TVs (Home 3.67): every video and short he plays in Home's Tube, on his own devices only,
