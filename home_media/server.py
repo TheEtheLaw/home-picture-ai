@@ -55,8 +55,9 @@ import board as boardmod
 import net as netmod
 import previews
 import scene as scenemod
+import tubehist as tubehistmod
 
-VERSION = '1.3.5'
+VERSION = '1.3.6'
 PORT = 8766
 LABEL = 'HOMEMEDIA'
 TEST_ROOT = os.environ.get('HOME_MEDIA_TEST_ROOT')  # (tests off the Pi) a folder instead of the drive
@@ -770,6 +771,7 @@ items_lock = threading.Lock()
 maker = previews.Maker(say, items, items_lock)  # (1.1.0) the picture previews, one at a time
 finder = scenemod.Finder(say, items, items_lock, maker, DIR)  # (1.3.1) where the scene after a film's credits starts
 gameboard = boardmod.Board(say, marks_path=os.path.join(DATA, 'marks.json'))  # (1.2.0) game day's board, shared by the TVs; (1.3.5) its marks kept
+tubehistory = tubehistmod.History(os.path.join(DATA, 'tube-history.json'), say)  # (1.3.6) his own Tube history, for the TVs
 netwatch = netmod.Watcher(DATA, say)  # (1.2.5) the home network's drops
 
 
@@ -1238,6 +1240,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.play(head=False)
         if self.path == '/rec':
             return self.answer(200, rec_summary())
+        if self.path == '/tube/history/stats':  # (1.3.6) his Tube history: how many (never a title)
+            return self.answer(200, dict(tubehistory.stats(), version=VERSION))
         if self.path == '/rec?all=1':
             return self.answer(200, rec_list())
         if self.path.startswith('/rec/'):
@@ -1424,6 +1428,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.answer(200, gameboard.tell_marks(body))
             if self.path == '/gameday/marks/clear':  # (1.3.5) a check: a source's marks let go
                 return self.answer(200, gameboard.clear_mark(body))
+            if self.path == '/tube/history':  # (1.3.6) his Tube history: a TV's changes in, the other TVs' back
+                return self.answer(200, tubehistory.tell(body))
             if self.path == '/net/tv':  # (1.2.5) a TV's own connection dropped (told by Home once it's back)
                 return self.answer(200, netwatch.tv_drop(body))
             if self.path == '/test/forget':  # (1.3.3) a check: a file's link let go, as when the app starts again

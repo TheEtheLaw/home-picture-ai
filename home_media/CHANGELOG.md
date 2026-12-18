@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.3.6
+
+- His Tube history, kept for the TVs (Home 3.67): every video and short he plays in Home's Tube, on his own devices only,
+  since YouTube's own history stays off. `POST /tube/history` takes what changed on a TV (each video by its id, with its
+  title, channel, length, where he left off, how far he got, how many plays and when) and answers what changed on the
+  other TVs since that TV last asked (a revision number), the same merge whichever copy comes first. Remove from history
+  stays as a mark for 90 days, so an older copy can't bring one back; Clear history and Pause history go to every TV.
+  `GET /tube/history/stats` says how many, never a title. Kept on the Pi's storage (tube-history.json in the app's
+  data); nothing of it is logged but how many.
+
 ## 1.3.5
 
 - Game day's board keeps the TVs' marks on sources that came back as another channel (Home 3.66: a provider's fresh
