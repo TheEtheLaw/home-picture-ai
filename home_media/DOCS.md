@@ -96,6 +96,13 @@ into a small file of its own (about 90 MB, in the app's data), so the TVs can as
 pages, which can ask a TV to solve a picture puzzle. `GET /imdb/status` says which day's files it has. The TVs ask
 IMDb's own pages first and come here when IMDb turns them away.
 
+## Home's health checks
+
+Each TV's Home checks every night, while the TV sleeps, that what it leans on still answers (its sources, sign-ins,
+accounts and keys), and the Shield once a month that each source's copy is a real video. Each TV sends its last
+reports here, every part it tried with what it found, and what needs you: `GET /health` answers every TV's,
+`GET /health?text=1` the same in lines. Plain words only; kept in the app's data (health.json).
+
 ## What it keeps
 
 The files the TVs asked for, on the drive only, each with a small note of which parts are in. A watched episode goes

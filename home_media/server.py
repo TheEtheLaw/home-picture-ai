@@ -57,8 +57,9 @@ import net as netmod
 import previews
 import scene as scenemod
 import tubehist as tubehistmod
+import healthrep as healthmod
 
-VERSION = '1.3.7'
+VERSION = '1.3.8'
 PORT = 8766
 LABEL = 'HOMEMEDIA'
 TEST_ROOT = os.environ.get('HOME_MEDIA_TEST_ROOT')  # (tests off the Pi) a folder instead of the drive
@@ -775,6 +776,7 @@ gameboard = boardmod.Board(say, marks_path=os.path.join(DATA, 'marks.json'))  # 
 tubehistory = tubehistmod.History(os.path.join(DATA, 'tube-history.json'), say)  # (1.3.6) his own Tube history, for the TVs
 netwatch = netmod.Watcher(DATA, say)  # (1.2.5) the home network's drops
 imdb = imdbmod.Daily(os.path.join(DATA, 'imdb'), say)  # (1.3.7) IMDb's own ratings, from its daily files
+healthreports = healthmod.Reports(os.path.join(DATA, 'health.json'), say)  # (1.3.8) the TVs' health checks' reports
 
 
 def others_busy(me):
@@ -1276,6 +1278,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.gameday_get()
         if self.path.startswith('/imdb/'):  # (1.3.7) IMDb's own ratings, from its daily files
             return self.imdb_get()
+        if self.path == '/health' or self.path.startswith('/health?'):  # (1.3.8) every TV's health check reports
+            if 'text=1' in self.path.partition('?')[2].split('&'):
+                b = healthreports.text().encode()
+                self.send_response(200)
+                self.send_header('Content-Type', 'text/plain; charset=utf-8')
+                self.send_header('Content-Length', str(len(b)))
+                self.end_headers()
+                self.wfile.write(b)
+                return
+            return self.answer(200, dict(healthreports.all(), version=VERSION))
         if self.path == '/net' or self.path.startswith('/net?'):  # (1.2.5) the home network's drops
             if 'text=1' in self.path.partition('?')[2].split('&'):
                 b = netwatch.text().encode()
@@ -1445,6 +1457,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.answer(200, gameboard.tell_marks(body))
             if self.path == '/gameday/marks/clear':  # (1.3.5) a check: a source's marks let go
                 return self.answer(200, gameboard.clear_mark(body))
+            if self.path == '/health':  # (1.3.8) a TV's health check report (plain words only)
+                return self.answer(200, healthreports.tell(body))
             if self.path == '/tube/history':  # (1.3.6) his Tube history: a TV's changes in, the other TVs' back
                 return self.answer(200, tubehistory.tell(body))
             if self.path == '/net/tv':  # (1.2.5) a TV's own connection dropped (told by Home once it's back)

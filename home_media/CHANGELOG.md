@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.3.8
+
+- Home's health checks' reports, kept for every TV (Home 4.13): each TV's last nightly and monthly report (every part it
+  tried and what it found: ok, fixed, needs you, no answer, not here) and what needs Ethan there, in one place.
+  `POST /health` takes a TV's report; `GET /health` answers every TV's, `GET /health?text=1` the same in lines. Plain
+  words only (the TVs never send a key, a link or an address). Kept on the Pi's storage (health.json in the app's data).
+
 ## 1.3.7
 
 - IMDb's own ratings for the TVs, from IMDb's daily files (Home 3.86): every title's rating and every episode's show,
