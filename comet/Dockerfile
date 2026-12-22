@@ -19,8 +19,10 @@ ENV PYTHONPATH=/app/for_home/names
 COPY sitecustomize.py /app/for_home/names/
 COPY settings.py images.py running.py front.py keeper.py home_network.py start.py /app/for_home/
 
-# Home Assistant restarts an app whose own probe fails. Comet's looks for it on a port of its own; here the app looks
-# after Comet itself, and Home Assistant's watchdog asks the app (config.yaml: /alive).
-HEALTHCHECK NONE
+# Home Assistant shows the app as running once this probe has answered, and restarts it when it fails. Comet's own
+# looks for it on another port; here the app looks after Comet itself, and is asked whether it does (as config.yaml's
+# watchdog).
+HEALTHCHECK --interval=30s --timeout=8s --start-period=15s --retries=4 CMD ["bash", "-c", \
+    "exec 3<>/dev/tcp/127.0.0.1/8768 && echo -e 'GET /alive HTTP/1.0\\r\\n\\r' >&3 && grep -q ' 200 ' <&3"]
 
 ENTRYPOINT ["python", "-u", "/app/for_home/start.py"]

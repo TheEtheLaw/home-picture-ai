@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.2
+
+- Home Assistant showed the app as "Starting" for good (1.1.0 and 1.1.1 had no probe of their own): it has one again, so
+  its watchdog looks after the app too.
+
 ## 1.1.1
 
 - The first ask after a start took 7 seconds on the Pi (a helper process starts with it): the app now makes that one
