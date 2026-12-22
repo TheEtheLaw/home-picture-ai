@@ -14,7 +14,8 @@ here) so the TVs don't have to.
   matches each channel by its name to a TV listing site's and reads their next two days each day with the iptv-org
   EPG grabber. More in [home_guide/DOCS.md](home_guide/DOCS.md).
 - **Comet**: more copies of films and episodes for Home, next to Torrentio's, from several public lists at once. It
-  holds no keys and downloads nothing. More in [comet/DOCS.md](comet/DOCS.md).
+  holds no keys and downloads no films. It takes newer versions of Comet by itself, each tried beside the running one
+  first. More in [comet/DOCS.md](comet/DOCS.md).
 
 ## Installing
 
@@ -41,4 +42,5 @@ Home guide uses Python's own library, Node.js, and the [iptv-org EPG grabber](ht
 domain, under the Unlicense), which it fetches on its first start and brings up to date each day; the shows come from
 the TV listing sites it reads.
 
-Comet is [Comet](https://github.com/g0ldyy/comet) by g0ldyy and its contributors (GPL-3.0), as they publish it, unchanged.
+Comet is [Comet](https://github.com/g0ldyy/comet) by g0ldyy and its contributors (GPL-3.0), as they publish it,
+unchanged.
