@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.1
+
+- The first ask after a start took 7 seconds on the Pi (a helper process starts with it): the app now makes that one
+  itself.
+- What's wrong comes first in what `/updates` says, so it can be read on a TV. Fewer lines in the log.
+
 ## 1.1.0
 
 - It takes newer versions of Comet by itself. One is tried a week after it came out, beside the running one: both are

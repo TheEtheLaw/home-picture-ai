@@ -98,6 +98,7 @@ class Keeper:
         self.falls, self.silent, self.doing, self.want = [], None, '', None  # silent: since when
         self.began, self.closing = time.time(), threading.Event()
         self.looked = time.monotonic()  # when it last looked after Comet
+        self.well = 0  # when Comet last said it's well
         self.state = {}
         try:
             with open(STATE) as f:
@@ -187,11 +188,13 @@ class Keeper:
                 return False
             self.front.to(c.port)
             self.say('%s is running (ready in %.0f s)' % (self.called(v), c.took))
+        # Its first answer after a start takes the Pi 7 seconds (a helper process starts): not a TV's, then.
+        threading.Thread(target=c.ask, args=settings.KNOWN[0], daemon=True).start()
         return True
 
     def tick(self):
-        """Every 15 seconds, and when an ask couldn't reach it: is it there. Stopped, silent for a minute, or 5 failed
-        asks in a row: started again."""
+        """Every 15 seconds, and when an ask couldn't reach it: is it there (and every minute, does it answer).
+        Stopped, silent for a minute, or 5 failed asks in a row: started again."""
         with self.lock:
             c = self.now
             why = ''
@@ -199,8 +202,10 @@ class Keeper:
                 why = 'it stopped'
             elif self.front.bad_row >= 5 and not c.ask(*settings.KNOWN[0], 30)[0]:  # not just the title he's at
                 why = 'its answers failed'
+            elif not self.silent and self.front.port == c.port and time.monotonic() - self.well < 55:
+                return  # it was well less than a minute ago (each look is a line in its log)
             elif c.healthy():
-                self.silent, self.front.bad_row = None, 0
+                self.silent, self.front.bad_row, self.well = None, 0, time.monotonic()
                 if self.front.port != c.port:
                     self.front.to(c.port)
             else:
@@ -486,47 +491,51 @@ class Keeper:
     # ---- what it says ----
 
     def rows(self):
-        """[[what, state, words]], in the terms of Home's health check."""
+        """[[what, state, words]], in the terms of Home's health check. What's wrong comes first: a TV shows a line."""
         s, now, run = self.state, time.time(), (self.now.version if self.now else self.came)
-        out = []
-        new, held = s['newest'], s['held']
-        words = '%s, the newest' % self.called(run)
-        state = OK
-        if now - max(s['night'], self.began) > 3 * DAY:
-            state, words = NO_ANSWER, 'its own nightly check hasn\'t run since %s' % day(max(s['night'], self.began))
+        here, new, held, since = self.called(run), s['newest'], s['held'], max(s['night'], self.began)
+        state, words = OK, here + ', the newest'
+        if now - since > 3 * DAY:
+            state, words = NO_ANSWER, 'its nightly check hasn\'t run since %s; running %s' % (day(since), here)
         elif s['look_why']:
             state = NO_ANSWER
-            words = '%s; it couldn\'t look for a newer one%s' % (
-                self.called(run), ' since ' + day(s['looked']) if s['looked'] else '')
+            words = 'couldn\'t look for a newer one%s; running %s' % (
+                ' since ' + day(s['looked']) if s['looked'] else '', here)
         elif not new:
-            words = '%s; it hasn\'t looked for a newer one yet' % self.called(run)
+            words = here + '; it hasn\'t looked for a newer one yet'
         elif new['id'] != run['id'] and new['built'] > run['built']:
-            bad, words = s['bad'].get(new['id']), self.called(run) + '; '
+            bad, that = s['bad'].get(new['id']), self.called(new)
             failed = [t for t in s['tried'] if t['id'] == new['id'] and not t['passed']]
             if held and now - held['since'] > 14 * DAY:
-                state, words = NEEDS, words + 'no newer one since %s: %s' % (day(held['since']), held['why'])
+                state = NEEDS
+                words = 'no newer version since %s: %s; running %s' % (day(held['since']), held['why'], here)
             elif bad or failed:
                 why = bad['why'] if bad else failed[-1]['why']
                 first = min([t['at'] for t in s['tried'] if not t['passed'] and t['built'] > run['built']] or [now])
-                words += '%s didn\'t pass its checks (%s)' % (self.called(new), why)
+                words = '%s; %s didn\'t pass its checks (%s)' % (here, that, why)
                 if now - first > 45 * DAY:
-                    state, words = NEEDS, words + ', nor did others since %s: its app needs an update' % day(first)
+                    state = NEEDS
+                    words = 'its app needs an update: newer versions haven\'t passed since %s (%s); running %s' % (
+                        day(first), why, here)
             elif held:
-                words += '%s is waiting: %s' % (self.called(new), held['why'])
+                words = '%s; %s is waiting: %s' % (here, that, held['why'])
             else:
-                words += '%s is tried on %s' % (self.called(new), day(max(now, new['built'] + WAIT_S)))
-        out.append(['Comet\'s version', state, words])
+                words = '%s; %s is tried on %s' % (here, that, day(max(now, new['built'] + WAIT_S)))
+        out = [['Comet\'s version', state, words]]
         nights = [n for n in s['nights'] if n.get('lists')]
         if nights:
             last = nights[-1]['lists']
             gone = [k for k in settings.LISTS if not last.get(k)]
-            words = ', '.join('%s %d' % (settings.LISTS[k], last[k]) for k in settings.LISTS if last.get(k))
-            words += ' torrents' if words else 'none of them gave anything'
-            if gone and len(gone) < len(settings.LISTS):
-                words += '; nothing from ' + ' and '.join(
-                    '%s since %s' % (settings.LISTS[k], day(s['heard'].get(k, now))) for k in gone)
-            old = any(now - s['heard'].get(k, now) > 7 * DAY for k in gone)
-            out.append(['Comet\'s lists', NO_ANSWER if old or len(gone) >= 2 else OK, words])
+            gave = ', '.join('%s %d' % (n, last[k]) for k, n in settings.LISTS.items() if last.get(k)) + ' torrents'
+            none = 'nothing from ' + ' and '.join(
+                '%s since %s' % (settings.LISTS[k], day(s['heard'].get(k, now))) for k in gone)
+            if len(gone) == len(settings.LISTS):
+                out.append(['Comet\'s lists', NO_ANSWER, 'nothing from any of them since %s' % day(
+                    max([s['heard'].get(k, 0) for k in gone]) or now)])
+            elif len(gone) >= 2 or any(now - s['heard'].get(k, now) > 7 * DAY for k in gone):
+                out.append(['Comet\'s lists', NO_ANSWER, none + '; ' + gave])
+            else:
+                out.append(['Comet\'s lists', OK, gave + ('; ' + none if gone else '')])
         elif s['nights'] and not s['nights'][-1]['known']:
             out.append(['Comet\'s lists', OK, 'which gave what can\'t be told with this version'])
         return out
@@ -586,8 +595,9 @@ class Keeper:
 
     def keep(self):
         while not self.closing.is_set():
-            self.front.wake.wait(15)
-            self.front.wake.clear()
+            if self.front.wake.wait(15):
+                self.front.wake.clear()
+                self.well = 0  # an ask couldn't reach it: looked at now
             if self.closing.wait(0.5):
                 break
             self.looked = time.monotonic()
