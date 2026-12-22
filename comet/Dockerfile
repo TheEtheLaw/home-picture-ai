@@ -1,5 +1,6 @@
-# Comet for Home: Comet (github.com/g0ldyy/comet, GPL-3.0) as its makers publish it, unchanged, at a fixed version: 2.59.0,
-# by its digest (the same image each time, for the Pi and for a PC). Set up light, with no keys. start.py starts it.
+# Comet for Home: Comet (github.com/g0ldyy/comet, GPL-3.0) as its makers publish it, unchanged, at a fixed version:
+# 2.59.0, by its digest (the same image each time, for the Pi and for a PC). Set up light, with no keys. start.py starts
+# it.
 FROM ghcr.io/g0ldyy/comet@sha256:3dcb2b1802bcc45ea9c1f1206088985baa88a8321ab3cb3408976356bfa8bbb3
 
 # One process and a database in one file in the app's own data: plenty for one home.
@@ -28,6 +29,9 @@ ENV LIVE_SCRAPE_TIMEOUT=10 \
     LIVE_TORRENT_CACHE_TTL=21600 \
     TORRENT_CACHE_TTL=7776000
 
-COPY start.py /app/start.py
+# Home's own part: IPv4 first and no half answers from a name lookup (sitecustomize.py, which Python loads by itself), a
+# wait at the start until names can be looked up (home_network.py), and the start itself.
+ENV PYTHONPATH=/app/for_home
+COPY sitecustomize.py home_network.py start.py /app/for_home/
 
-ENTRYPOINT ["python", "-u", "/app/start.py"]
+ENTRYPOINT ["python", "-u", "/app/for_home/start.py"]

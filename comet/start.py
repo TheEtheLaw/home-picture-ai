@@ -1,9 +1,12 @@
-"""Starts Comet for Home. When it has had to start again and again (Home Assistant's watchdog restarts it when it stops
-answering), its database is put aside and it begins with a new one: everything in it can be found again."""
+"""Starts Comet for Home, once names can be looked up. When it has had to start again and again (Home Assistant's
+watchdog restarts it when it stops answering), its database is put aside and it begins with a new one: everything in it
+can be found again."""
 import json
 import os
 import sys
 import time
+
+import home_network
 
 DB = os.environ.get('DATABASE_PATH', '/data/comet.db')
 STARTS = os.path.join(os.path.dirname(DB), 'starts.json')
@@ -43,6 +46,11 @@ def main():
         print('start: could not keep the start times: %s' % e, flush=True)
     if '--check' in sys.argv:
         return
+    try:
+        if home_network.wait():
+            home_network.report()
+    except Exception as e:  # only words for the log: Comet starts either way
+        print('start: the network check failed: %s' % e, flush=True)
     os.execv(sys.executable, [sys.executable, '-m', 'comet.main'])
 
 

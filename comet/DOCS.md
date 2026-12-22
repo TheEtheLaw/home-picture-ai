@@ -18,6 +18,12 @@ downloads no films.
 `GET /stream/movie/tt0060107.json` answers a film's copies, `GET /stream/series/tt0386676:3:5.json` an episode's, and
 `GET /health` says it's running. The port is 8768.
 
+## When it starts
+
+It waits until names can be looked up, a minute at most (right after a start the Pi can take a while), then writes in its
+log how each server it needs answers over IPv4 and IPv6 (the lines that start with `network:`). It uses IPv4, and IPv6
+only for a name that has no IPv4 address.
+
 ## If it stops
 
 Home Assistant's watchdog starts it again when it doesn't answer. If that happens 4 times in 20 minutes, its database is
