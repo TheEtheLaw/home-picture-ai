@@ -5,7 +5,7 @@ import threading
 import time
 
 NEEDED = ('api.themoviedb.org', 'v3-cinemeta.strem.io', 'comet.feels.legal', 'stremthru.13377001.xyz', 'torrentsdb.com',
-          'peerflix.mov')
+          'peerflix.mov', 'ghcr.io', 'pkg-containers.githubusercontent.com')
 FIRST = ('api.themoviedb.org', 'github.com')
 WAIT_S, CONNECT_S = 60, 4
 

@@ -1,37 +1,26 @@
-# Comet for Home: Comet (github.com/g0ldyy/comet, GPL-3.0) as its makers publish it, unchanged, at a fixed version:
-# 2.59.0, by its digest (the same image each time, for the Pi and for a PC). Set up light, with no keys. start.py starts
-# it.
-FROM ghcr.io/g0ldyy/comet@sha256:3dcb2b1802bcc45ea9c1f1206088985baa88a8321ab3cb3408976356bfa8bbb3
+# Comet for Home: Comet (github.com/g0ldyy/comet, GPL-3.0) as its makers publish it, unchanged: 2.59.0, by its digest
+# (the same image each time, for the Pi and for a PC). It's the one this app starts with and falls back on; newer ones
+# it takes by itself, tried beside the running one first (keeper.py).
+ARG COMET=sha256:3dcb2b1802bcc45ea9c1f1206088985baa88a8321ab3cb3408976356bfa8bbb3
+FROM ghcr.io/g0ldyy/comet@${COMET}
+ARG COMET
+ARG BUILD_VERSION=test
+ENV CAME_ID=${COMET} \
+    CAME_NAME=2.59.0 \
+    APP_VERSION=${BUILD_VERSION}
 
-# One process and a database in one file in the app's own data: plenty for one home.
-ENV ADDON_NAME=Comet \
-    FASTAPI_HOST=0.0.0.0 \
-    FASTAPI_PORT=8768 \
-    FASTAPI_WORKERS=1 \
-    USE_GUNICORN=False \
-    EXECUTOR_MAX_WORKERS=1 \
-    DATABASE_TYPE=sqlite \
-    DATABASE_PATH=/data/comet.db \
-    PUBLIC_API_TOKEN_FILE=/data/public_api_token.txt
+# For an image packed the newer way (zstd); the usual way needs nothing.
+RUN /usr/local/bin/python3 -m pip install --no-cache-dir --no-compile --root-user-action=ignore \
+        --target /app/for_home/lib zstandard==0.25.0
 
-# The lists it asks, only when a TV asks about a title. Torrentio isn't one of them: Home asks it itself. Nothing is
-# gathered in the background, and it takes no part in Comet's own network of servers.
-ENV SCRAPE_COMET=live \
-    SCRAPE_STREMTHRU=live \
-    SCRAPE_TORRENTSDB=live \
-    SCRAPE_PEERFLIX=live \
-    BACKGROUND_SCRAPER_ENABLED=False \
-    COMETNET_ENABLED=False
+# How Python looks names up, in every version of Comet and here (IPv4 first and no half answers): sitecustomize.py,
+# which Python loads by itself. The rest is this app's own; Comet's settings are in settings.py.
+ENV PYTHONPATH=/app/for_home/names
+COPY sitecustomize.py /app/for_home/names/
+COPY settings.py images.py running.py front.py keeper.py home_network.py start.py /app/for_home/
 
-# A list that's slow is left out after 10 seconds. A title seen before is answered at once from the database; if that's
-# more than 6 hours old, the lists are asked again behind it. What was found is kept 90 days after it was last seen.
-ENV LIVE_SCRAPE_TIMEOUT=10 \
-    LIVE_TORRENT_CACHE_TTL=21600 \
-    TORRENT_CACHE_TTL=7776000
-
-# Home's own part: IPv4 first and no half answers from a name lookup (sitecustomize.py, which Python loads by itself), a
-# wait at the start until names can be looked up (home_network.py), and the start itself.
-ENV PYTHONPATH=/app/for_home
-COPY sitecustomize.py home_network.py start.py /app/for_home/
+# Home Assistant restarts an app whose own probe fails. Comet's looks for it on a port of its own; here the app looks
+# after Comet itself, and Home Assistant's watchdog asks the app (config.yaml: /alive).
+HEALTHCHECK NONE
 
 ENTRYPOINT ["python", "-u", "/app/for_home/start.py"]
