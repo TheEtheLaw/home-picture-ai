@@ -1,0 +1,19 @@
+name: Comet
+version: "1.0.0"
+slug: comet
+description: More copies of films and episodes for Home, next to Torrentio, from several public lists. Holds no keys.
+url: https://github.com/TheEtheLaw/home-picture-ai
+arch:
+  - aarch64
+  - amd64
+startup: application
+boot: auto
+ports:
+  8768/tcp: 8768
+ports_description:
+  8768/tcp: Home on the TVs asks here
+watchdog: "http://[HOST]:[PORT:8768]/health"
+backup_exclude:
+  - "*.db"
+  - "*.db-*"
+  - "*.broken*"
