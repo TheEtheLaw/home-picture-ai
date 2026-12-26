@@ -16,6 +16,8 @@ here) so the TVs don't have to.
 - **Comet**: more copies of films and episodes for Home, next to Torrentio's, from several public lists at once. It
   holds no keys and downloads no films. It takes newer versions of Comet by itself, each tried beside the running one
   first. More in [comet/DOCS.md](comet/DOCS.md).
+- **Home TV apps**: Home's movies and shows, live TV and Tube for a Samsung TV: Home's own program runs here and the TV's
+  three small apps show it and play its films. More in [home_tv/DOCS.md](home_tv/DOCS.md).
 
 ## Installing
 
