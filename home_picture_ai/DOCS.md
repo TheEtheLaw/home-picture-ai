@@ -140,6 +140,12 @@ the program, one a second. The TV says what backed a run or a screen (`"backed"`
   how many were let go, and how many it remembers now. Since 1.7.2 only with `"logo": "goes"` (the TV has seen that
   logo go away in the channel's breaks: Home 2.08); without it nothing is let go, as a channel can keep its logo on
   through its ads (paused altogether in 1.7.1).
+- `GET /ahead` (since 1.10.0), asked for as a line (`Connection: Upgrade`, `Upgrade: home-ahead`): for a TV whose app
+  can't look at its channel ahead of the screen itself. The channel's samples go in as the TV's player downloads them, and
+  small pictures of it, its black moments and cuts come back (the pieces both ways are in `ahead.py`). One line a TV.
+  `POST /look?pic=N` and `POST /read?pic=N` ask about one of those pictures by its number, for about two minutes (410:
+  it's gone). `GET /ahead/try` decodes a made-up channel with the Pi's own decoder and with the processor, and says what
+  share of a core each takes (only while no TV is asking).
 - `GET /status`: `{"model", "version", "ready", "note", "looks", "ms", "up", "spot_model", "spot_ready",
   "spot_note", "spot_looks", "spot_ms", "read_model", "read_ready", "read_note", "reads", "read_ms", "read_side_max",
   "ads", "ads_note"}`. `read_side_max` (since 1.4.0): the largest `side` a TV can ask for.

@@ -1,5 +1,5 @@
 name: Home picture AI
-version: "1.9.3"
+version: "1.10.0"
 slug: home_picture_ai
 description: Looks at the pictures the TVs at home send it and says whether they're ads, for Home's ad screen.
 url: https://github.com/TheEtheLaw/home-picture-ai
@@ -9,6 +9,7 @@ arch:
 startup: application
 boot: auto
 host_network: true
+video: true
 watchdog: "http://[HOST]:[PORT:8765]/status"
 backup_exclude:
   - "*.onnx"

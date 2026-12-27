@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.10.0
+
+- The look ahead for a TV whose app can't do its own (a Samsung's: its one decoder has the channel on screen, and the
+  picture there can't be copied). Its app hands the channel's picture over as it comes in, still packed, on a line of its
+  own (`GET /ahead`); here it's decoded, off any screen, and what Home's ad watch goes by goes back: a small picture
+  twice a second, the black moments and the cuts between, the logo's spot in full size when asked. The Pi's own H.264
+  decoder does it when it takes the stream; else the processor, at a low priority. The AI is asked about those pictures
+  by their number (`POST /look?pic=N`, `POST /read?pic=N`): they don't go to the TV and back. Nothing of it is kept.
+- `GET /status` says how that is (`ahead`), and `GET /ahead/try` times this Pi's decoders on a made-up channel.
+- PyAV (FFmpeg's libraries) comes with the app for it, and the app may use the Pi's video devices.
+
 ## 1.9.3
 
 - A channel's lesson learns the program's own stretches that the AI took for ads: a run of its ads that nothing besides

@@ -45,6 +45,10 @@ so the TVs find it.
     POST /lessons/event[?replay=1]          {"channel", "kind": "run"|"screen"|"show", ...}  ->  {"kept"}
     GET  /lessons                           ->  each channel's lesson: learned, tested, used or not, why; what's kept
     POST /lessons/learn[?before=MS][&channels=A,B]  ->  learns now
+    GET  /ahead                             (1.10.0) a line for a TV that can't look ahead itself: its channel's picture
+                                                in as it comes, small pictures of it back (ahead.py)
+    POST /look?pic=N, POST /read?pic=N      (1.10.0) the same as above of a picture made here for such a TV, by its number
+    GET  /ahead/try[?w=&h=&fps=&s=]         (1.10.0) how fast this Pi decodes a made-up channel
 
 Since 1.5.0 it can time bigger models on this Pi, for the ad AI's next model (the bench, started from the home
 network): each is downloaded (a fixed version, checked by its SHA-256), timed on 1 core and on 3 while no TV is
@@ -75,7 +79,9 @@ import numpy as np
 import onnxruntime as ort
 from PIL import Image
 
-VERSION = '1.9.3'
+import ahead
+
+VERSION = '1.10.0'
 PORT = 8765
 MODEL_ID = 'clip-vit-b32'
 MODEL_URL = ('https://huggingface.co/Xenova/clip-vit-base-patch32/resolve/'
@@ -798,8 +804,9 @@ def read_side(query):
     return READ_SIDE
 
 
-def read_logo(data, side=READ_SIDE):
-    im = Image.open(io.BytesIO(data))
+def read_logo(data, side=READ_SIDE, im=None):
+    if im is None:
+        im = Image.open(io.BytesIO(data))
     if im.width * im.height > READ_PIXELS or min(im.width, im.height) < 8:
         raise ValueError('size')
     t0 = time.time()
@@ -930,11 +937,12 @@ def spot_look(rgb, box):
             'spot': base64.b64encode(e.astype('<f4').tobytes()).decode('ascii')}
 
 
-def look(jpeg, box=None, ch=None, t=None, replay=False, learn=False):
-    im = Image.open(io.BytesIO(jpeg))
-    if im.width * im.height > MAX_PIXELS:
-        raise ValueError('too big')
-    rgb = np.asarray(im.convert('RGB'))
+def look(jpeg, box=None, ch=None, t=None, replay=False, learn=False, rgb=None):
+    if rgb is None:  # (else one made here for a TV: ahead.py)
+        im = Image.open(io.BytesIO(jpeg))
+        if im.width * im.height > MAX_PIXELS:
+            raise ValueError('too big')
+        rgb = np.asarray(im.convert('RGB'))
     x = prepare(rgb)
     spot = spot_pool.submit(spot_look, rgb, box) if box and state['spot_ready'] else None  # at the same time, its own core
     t0 = time.time()
@@ -2614,6 +2622,14 @@ def lessons_loop():
             say('the lessons: ' + lessons['state'])
 
 
+def pic_number(query):
+    """(1.10.0) ?pic=N: a picture made here for a TV (ahead.py), or 0."""
+    for kv in query.split('&'):
+        if kv.startswith('pic=') and kv[4:].isdigit():
+            return int(kv[4:])
+    return 0
+
+
 def home_network(addr):
     try:
         ip = ipaddress.ip_address(addr)
@@ -2644,7 +2660,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
                                     'read_note': state['read_note'], 'reads': state['reads'], 'read_ms': round(state['read_ms']),
                                     'read_side_max': READ_SIDE_MAX, 'ads': ads.n, 'ads_note': ads.note,
                                     'bench': bench['state'] + (' (%s)' % bench['note'] if bench['note'] else ''),
-                                    'lessons': '%s (%d in use)' % (lessons['state'], len(lesson_state['use']))})
+                                    'lessons': '%s (%d in use)' % (lessons['state'], len(lesson_state['use'])),
+                                    'ahead': ahead.view()})
+        if self.path.split('?')[0] == '/ahead':  # (1.10.0) a line for a TV that can't look ahead itself
+            if 'home-ahead' not in (self.headers.get('Upgrade') or ''):
+                return self.reply(426, {'note': 'a TV app\'s line (Upgrade: home-ahead)'})
+            return ahead.serve(self, say)
+        if self.path.split('?')[0] == '/ahead/try':
+            if time.time() - state['last_look'] < BENCH_QUIET or ahead.lines or bench['state'] == 'running':
+                return self.reply(409, {'note': 'a TV is asking now: later'})
+            q = {k: int(v) for k, _, v in (x.partition('=') for x in self.path.partition('?')[2].split('&')) if v.isdigit()}
+            return self.reply(200, ahead.trial(q.get('w', 1920), q.get('h', 1080), q.get('fps', 60), q.get('s', 3)))
         if self.path.split('?')[0] == '/bench':
             return self.reply(200, bench_view())
         if self.path.split('?')[0] == '/lessons':  # (1.9.0) each channel's lesson: learned, tested, used or not, why
@@ -2701,10 +2727,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
             except Exception as e:
                 return self.reply(400, {'note': 'not ads it could keep (%s)' % type(e).__name__})
         if path == '/read':
-            n = int(self.headers.get('Content-Length') or 0)
-            if n <= 0 or n > 4_000_000:
+            n, made = int(self.headers.get('Content-Length') or 0), None
+            asked = pic_number(query)
+            if asked:  # (1.10.0) a whole picture made here for a TV
+                made = ahead.whole(asked)
+                if made is None:
+                    return self.reply(410, {'note': 'that picture is gone'})
+                body = None
+            elif n <= 0 or n > 4_000_000:
                 return self.reply(400, {'note': 'a PNG or JPEG, up to 4 MB'})
-            body = self.rfile.read(n)
+            else:
+                body = self.rfile.read(n)
             if not state['read_ready']:
                 return self.reply(503, {'note': state['read_note']})
             try:
@@ -2712,7 +2745,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             except ValueError:
                 return self.reply(400, {'note': 'side: a number of points, 256 to 1280'})
             try:
-                answer = read_logo(body, side)
+                answer = read_logo(body, side, made)
             except Exception as e:
                 return self.reply(400, {'note': 'not a picture it could read (%s)' % type(e).__name__})
             if 'signs=1' in query.split('&'):  # (1.6.0) what its lines say of an ad
@@ -2755,14 +2788,21 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 replay = True
             elif kv == 'learn=1':  # (1.9.2) a replay that teaches: its recording's times
                 learn = True
-        n = int(self.headers.get('Content-Length') or 0)
-        if n <= 0 or n > 4_000_000:
+        n, made = int(self.headers.get('Content-Length') or 0), None
+        asked = pic_number(query)
+        if asked:  # (1.10.0) a picture made here for a TV
+            made = ahead.picture(asked)
+            if made is None:
+                return self.reply(410, {'note': 'that picture is gone'})
+            body = None
+        elif n <= 0 or n > 4_000_000:
             return self.reply(400, {'note': 'a JPEG, up to 4 MB'})
-        body = self.rfile.read(n)
+        else:
+            body = self.rfile.read(n)
         if not state['ready']:
             return self.reply(503, {'note': state['note']})
         try:
-            return self.reply(200, look(body, box, ch, t, replay, learn))
+            return self.reply(200, look(body, box, ch, t, replay, learn, made))
         except Exception as e:
             return self.reply(400, {'note': 'not a picture it could read (%s)' % type(e).__name__})
 
