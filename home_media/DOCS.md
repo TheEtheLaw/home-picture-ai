@@ -103,6 +103,13 @@ accounts and keys), and the Shield once a month that each source's copy is a rea
 reports here, every part it tried with what it found, and what needs you: `GET /health` answers every TV's,
 `GET /health?text=1` the same in lines. Plain words only; kept in the app's data (health.json).
 
+## Links from a phone
+
+A link sent from a phone to a TV (Home Remote's Send) is read here: `POST /link` answers the videos of a post on X, TikTok, Instagram, Reddit,
+Facebook and some 1,700 other sites for the TV's own player, or why there's none. yt-dlp does the reading; the app keeps it up by itself, looking
+for a newer one once a day. `GET /link/status` says which one is in use. Posts only for people signed in aren't read (the phone can show those
+itself). The links aren't logged or kept.
+
 ## What it keeps
 
 The files the TVs asked for, on the drive only, each with a small note of which parts are in. A watched episode goes

@@ -32,6 +32,9 @@ only), each with its size and SHA-256 kept, so the PC sends only what's missing 
 Since 1.3.1 it finds where the scene after a film's credits starts, as soon as the film is all in (scene.py): Home tells
 it where the scene's first line is (POST /scene), and asks what was found when the credits come (GET /scene/<id>), so
 its skip lands 5 seconds before the scene with nothing left to look at on the TV.
+
+Since 1.4.0 it reads the links a phone sends to a TV (links.py): the video behind a post on X, TikTok, Instagram, Reddit, Facebook or some 1,700
+other sites, for the TV's own player (POST /link). yt-dlp does the reading, and is kept up by itself, once a day.
 """
 import base64
 import hashlib
@@ -53,13 +56,14 @@ import urllib.request
 import appfiles as appfilesmod
 import board as boardmod
 import imdbdaily as imdbmod
+import links as linksmod
 import net as netmod
 import previews
 import scene as scenemod
 import tubehist as tubehistmod
 import healthrep as healthmod
 
-VERSION = '1.3.8'
+VERSION = '1.4.0'
 PORT = 8766
 LABEL = 'HOMEMEDIA'
 TEST_ROOT = os.environ.get('HOME_MEDIA_TEST_ROOT')  # (tests off the Pi) a folder instead of the drive
@@ -776,6 +780,7 @@ gameboard = boardmod.Board(say, marks_path=os.path.join(DATA, 'marks.json'))  # 
 tubehistory = tubehistmod.History(os.path.join(DATA, 'tube-history.json'), say)  # (1.3.6) his own Tube history, for the TVs
 netwatch = netmod.Watcher(DATA, say)  # (1.2.5) the home network's drops
 imdb = imdbmod.Daily(os.path.join(DATA, 'imdb'), say)  # (1.3.7) IMDb's own ratings, from its daily files
+weblinks = linksmod.Links(DATA, say)  # (1.4.0) the video behind a link from a phone
 healthreports = healthmod.Reports(os.path.join(DATA, 'health.json'), say)  # (1.3.8) the TVs' health checks' reports
 
 
@@ -1276,6 +1281,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.answer(200, gameboard.busy())
         if self.path.startswith('/gameday/'):
             return self.gameday_get()
+        if self.path == '/link/status':  # (1.4.0) the yt-dlp in use, how many links were read (never which)
+            return self.answer(200, dict(weblinks.status(), version=VERSION))
         if self.path.startswith('/imdb/'):  # (1.3.7) IMDb's own ratings, from its daily files
             return self.imdb_get()
         if self.path == '/health' or self.path.startswith('/health?'):  # (1.3.8) every TV's health check reports
@@ -1457,6 +1464,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.answer(200, gameboard.tell_marks(body))
             if self.path == '/gameday/marks/clear':  # (1.3.5) a check: a source's marks let go
                 return self.answer(200, gameboard.clear_mark(body))
+            if self.path == '/link':  # (1.4.0) the video behind a link from a phone
+                return self.answer(200, weblinks.get(body.get('url'), bool(body.get('any'))))
             if self.path == '/health':  # (1.3.8) a TV's health check report (plain words only)
                 return self.answer(200, healthreports.tell(body))
             if self.path == '/tube/history':  # (1.3.6) his Tube history: a TV's changes in, the other TVs' back
@@ -1714,6 +1723,7 @@ def main():
         threading.Thread(target=announce, daemon=True).start()
         threading.Thread(target=netwatch.run, name='net', daemon=True).start()  # (1.2.5) the home network's drops
         threading.Thread(target=imdb.run, name='imdb', daemon=True).start()  # (1.3.7) IMDb's daily files, read once a day
+        threading.Thread(target=weblinks.run, name='links', daemon=True).start()  # (1.4.0) yt-dlp kept up, once a day
     last_tidy = 0
     while True:  # never gives up: a problem is said in the log and looked at again
         try:

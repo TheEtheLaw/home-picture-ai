@@ -1,9 +1,19 @@
 # Changelog
 
+## 1.4.0
+
+- The video behind a link that a phone sends to a TV (Home 4.74): a post on X, TikTok, Instagram, Reddit, Facebook or some 1,700 other sites, as
+  something the TV's own player can play. `POST /link` takes the link and answers the post's videos (each one's ways to be played, the sharpest
+  first, with what its server wants to see), or why there's none: no video in it, only for people signed in, gone, not a site it knows. yt-dlp
+  (free, in the public domain, kept up by many people) does the reading, in a process of its own. Once a day the app looks for a newer yt-dlp,
+  tries it, and uses it from then on; the one before stays for the day a new one is broken, and a site that can't be made sense of has the
+  newest looked for at once. `GET /link/status` says which one is in use and how many links were read. Links are kept in memory only, never
+  logged; nothing on the home network is read.
+
 ## 1.3.8
 
 - Home's health checks' reports, kept for every TV (Home 4.13): each TV's last nightly and monthly report (every part it
-  tried and what it found: ok, fixed, needs you, no answer, not here) and what needs Ethan there, in one place.
+  tried and what it found: ok, fixed, needs you, no answer, not here) and what needs a person there, in one place.
   `POST /health` takes a TV's report; `GET /health` answers every TV's, `GET /health?text=1` the same in lines. Plain
   words only (the TVs never send a key, a link or an address). Kept on the Pi's storage (health.json in the app's data).
 
