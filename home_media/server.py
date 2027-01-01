@@ -33,7 +33,7 @@ Since 1.3.1 it finds where the scene after a film's credits starts, as soon as t
 it where the scene's first line is (POST /scene), and asks what was found when the credits come (GET /scene/<id>), so
 its skip lands 5 seconds before the scene with nothing left to look at on the TV.
 
-Since 1.4.0 it reads the links a phone sends to a TV (links.py): the video behind a post on X, TikTok, Instagram, Reddit, Facebook or some 1,700
+Since 1.4.0 it reads the links a phone sends to a TV (links.py): the video behind a post on X, TikTok, Instagram, Facebook or some 1,700
 other sites, for the TV's own player (POST /link). yt-dlp does the reading, and is kept up by itself, once a day.
 """
 import base64
@@ -63,7 +63,7 @@ import scene as scenemod
 import tubehist as tubehistmod
 import healthrep as healthmod
 
-VERSION = '1.4.0'
+VERSION = '1.4.1'
 PORT = 8766
 LABEL = 'HOMEMEDIA'
 TEST_ROOT = os.environ.get('HOME_MEDIA_TEST_ROOT')  # (tests off the Pi) a folder instead of the drive

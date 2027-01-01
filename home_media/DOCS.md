@@ -105,7 +105,7 @@ reports here, every part it tried with what it found, and what needs you: `GET /
 
 ## Links from a phone
 
-A link sent from a phone to a TV (Home Remote's Send) is read here: `POST /link` answers the videos of a post on X, TikTok, Instagram, Reddit,
+A link sent from a phone to a TV (Home Remote's Send) is read here: `POST /link` answers the videos of a post on X, TikTok, Instagram,
 Facebook and some 1,700 other sites for the TV's own player, or why there's none. yt-dlp does the reading; the app keeps it up by itself, looking
 for a newer one once a day. `GET /link/status` says which one is in use. Posts only for people signed in aren't read (the phone can show those
 itself). The links aren't logged or kept.

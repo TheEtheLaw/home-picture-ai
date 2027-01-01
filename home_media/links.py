@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """
-(1.4.0) The video behind a link from his phone: X, TikTok, Instagram, Reddit, Facebook and some 1,700 other sites, as something a TV's own player
+(1.4.0) The video behind a link from a phone: X, TikTok, Instagram, Reddit, Facebook and some 1,700 other sites, as something a TV's own player
 can play. yt-dlp reads them (free, in the public domain, kept up by many people as the sites change), and this keeps yt-dlp itself up: once a day
 it asks PyPI for the newest one, puts it in a folder of its own, tries it, and uses it from then on. The one before stays, for the day a new one is
 broken. When a site's page can't be made sense of any more, the newest is asked for right away (at most every 6 hours).
 
-  POST /link         {url, any}: {ok: true, site, by, title, videos: [{title, seconds, live, sources: [{url, type, audio, width, height, rate,
-                     video, headers}]}]}, its sources best first; or {ok: false, why, site, url}. why: "unknown" (no site yt-dlp knows: a page, url is
-                     where the link leads; {any: true} looks for a video in any page), "page" (a person's or a list's page, not one post), "none" (a post
-                     with no video), "signin" (only for people signed in there), "locked" (a streaming service's own), "geo", "gone", "slow", "odd" (the site
-                     changed, maybe);
+  POST /link         {url, any}: {ok: true, site, by, title, videos: [{title, seconds, live, picture, sources: [{url, type, audio, width,
+                     height, rate, video, headers}]}]}, its sources best first; or {ok: false, why, site, url}. why: "unknown" (no site yt-dlp
+                     knows: a page, url is where the link leads; {any: true} looks for a video in any page), "page" (a person's or a list's
+                     page, not one post), "none" (a post with no video), "signin" (only for people signed in there), "offline" (a live channel
+                     that isn't live now), "locked" (a streaming service's own), "geo", "gone", "slow", "odd" (the site changed, maybe);
   GET  /link/status  the yt-dlp in use, when a newer one was last looked for, how many links were read and how many not.
 
 Links are read in a process of their own (kept for a while, so the next one takes a second or two), ended when one takes too long. They're kept
@@ -65,11 +65,20 @@ def header_names(h, cookie):
     return out
 
 
+def family(codec):
+    """A picture's kind, whatever its maker calls it."""
+    c = (codec or '').lower()
+    for name, starts in (('h264', ('avc', 'h264', 'x264')), ('h265', ('hev', 'hvc', 'h265', 'bytevc1', 'dvh')), ('vp9', ('vp9', 'vp09')), ('av1', ('av01', 'av1'))):
+        if c.startswith(starts):
+            return name
+    return '' if c in ('', 'none') else c.split('.')[0]
+
+
 def sources(info, cookie_for=lambda url: None):
     """One video's ways to be played, best first: a whole file, an HLS or a DASH list, or its picture and its sound as two files."""
-    files, lists, pictures, sounds = [], {}, [], []
+    found, lists, pictures, sound = [], {}, {}, None
     formats = info.get('formats') or ([info] if info.get('url') else [])
-    for f in formats:
+    for n, f in enumerate(formats):  # (yt-dlp has them in order, the best last)
         url, proto = f.get('url') or '', f.get('protocol') or ''
         v, a = f.get('vcodec'), f.get('acodec')
         if not url.startswith('http') or f.get('has_drm') or f.get('ext') == 'mhtml' or 'storyboard' in (f.get('format_note') or ''):
@@ -77,33 +86,32 @@ def sources(info, cookie_for=lambda url: None):
         if re.match(r'(bytevc2|h266|vvc)', v or ''):  # no TV plays it yet
             continue
         w, h = f.get('width') or 0, f.get('height') or 0
-        one = {'url': url, 'width': w, 'height': h, 'rate': int(f.get('tbr') or f.get('vbr') or 0), 'video': (v or '').split('.')[0] if v != 'none' else '',
+        one = {'url': url, 'width': w, 'height': h, 'rate': int(f.get('tbr') or f.get('vbr') or 0), 'video': family(v),
                'headers': header_names(f.get('http_headers') or info.get('http_headers'), cookie_for(url))}
         size = min(w, h) or h or w
         if proto.startswith('m3u8') or proto == 'http_dash_segments':
             kind, at = ('hls' if proto.startswith('m3u8') else 'dash'), f.get('manifest_url') or url
-            if kind == 'dash' and not f.get('manifest_url'):
+            if v == 'none' or kind == 'dash' and not f.get('manifest_url'):
                 continue
-            had = lists.get(at)
-            if v != 'none' and (had is None or size > had[0]):
-                lists[at] = (size, one['rate'], dict(one, url=at, type=kind, headers=header_names(f.get('http_headers') or info.get('http_headers'), cookie_for(at))))
+            if at not in lists or (size, one['rate']) > lists[at][:2]:
+                lists[at] = (size, one['rate'], n, dict(one, url=at, type=kind, headers=header_names(f.get('http_headers') or info.get('http_headers'), cookie_for(at))))
         elif proto in ('http', 'https', ''):
             if v != 'none' and a != 'none':
-                files.append((size, one['rate'], dict(one, type='file')))
-            elif v != 'none':
-                pictures.append((size, one['rate'], one))
-            elif a != 'none':
-                sounds.append((f.get('abr') or f.get('tbr') or 0, one))
-    order = lambda x: (x[0], x[1])
-    found = [(s, 3, r, o) for s, r, o in files] + [(s, 2, r, o) for s, r, o in lists.values()]
-    if pictures and sounds:
-        s, r, p = max(pictures, key=order)
-        found.append((s, 1, r, dict(p, type='pair', audio=max(sounds, key=lambda x: x[0])[1]['url'])))
+                found.append((size, 3, one['rate'], n, dict(one, type='file')))
+            elif v != 'none':  # its picture alone: the sharpest of each kind (not every TV can play each kind)
+                if one['video'] not in pictures or (size, one['rate'], n) > pictures[one['video']][:3]:
+                    pictures[one['video']] = (size, one['rate'], n, one)
+            elif a != 'none' and (sound is None or (f.get('abr') or f.get('tbr') or 0) >= sound[0]):
+                sound = (f.get('abr') or f.get('tbr') or 0, url)
+    found += [(size, 2, r, n, o) for size, r, n, o in lists.values()]
+    for size, r, n, o in pictures.values():  # (no sound anywhere: a silent video)
+        found.append((size, 1, r, n, dict(o, type='pair', audio=sound[1]) if sound else dict(o, type='file')))
     # The sharpest first; of two about as sharp, a whole file before a list, a list before two files.
-    found.sort(key=lambda x: (round(x[0] / 100), x[1], x[2]), reverse=True)
+    found.sort(key=lambda x: (round(x[0] / 100), x[1], x[2], x[3]), reverse=True)
     out, seen = [], set()
-    for _, _, _, o in found:
-        if o['url'] in seen or len(out) >= 6:
+    for x in found:
+        o = x[-1]
+        if o['url'] in seen or len(out) >= 8 or sum(1 for y in out if (y['type'], y['width'], y['height'], y['video']) == (o['type'], o['width'], o['height'], o['video']) and y['width']) >= 2:
             continue
         seen.add(o['url'])
         out.append(o)
@@ -118,7 +126,7 @@ def words(s, most=300):
 
 def video(info, cookie_for):
     return {'title': words(info.get('description') if info.get('extractor_key') in ('Twitter', 'TikTok', 'Instagram', 'Facebook') and info.get('description') else info.get('title')),
-            'seconds': int(info.get('duration') or 0), 'live': bool(info.get('is_live')), 'sources': sources(info, cookie_for)}
+            'seconds': int(info.get('duration') or 0), 'live': bool(info.get('is_live')), 'picture': info.get('thumbnail') or '', 'sources': sources(info, cookie_for)}
 
 
 def answer(info, cookie_for=lambda url: None):
@@ -137,6 +145,8 @@ def answer(info, cookie_for=lambda url: None):
 def why_not(kind, said):
     """Why a link gave nothing, from yt-dlp's own words."""
     s = (said or '').lower()
+    if kind == 'UserNotLive':
+        return 'offline'
     if kind == 'GeoRestrictedError' or 'not available from your location' in s or 'in your country' in s or 'in your region' in s:
         return 'geo'
     if re.search(r'no video|not a video|no media|no formats|without (a )?video|does not have any video|no downloadable', s):
@@ -189,6 +199,16 @@ def leads_to(url):
         return url, ''
 
 
+def reddit_file(url):
+    """A video at Reddit's own store (v.redd.it), by its two lists; None for any other link. (Its posts are read by the TV: Reddit turns programs away.)"""
+    at = re.match(r'https?://v\.redd\.it/([\w-]+)', url)
+    if not at:
+        return None
+    one = {'width': 0, 'height': 0, 'rate': 0, 'video': '', 'headers': {}}
+    return {'ok': True, 'site': 'Reddit', 'by': '', 'title': 'A video on Reddit', 'videos': [{'title': 'A video on Reddit', 'seconds': 0, 'live': False, 'picture': '', 'sources': [
+        dict(one, url='https://v.redd.it/%s/HLSPlaylist.m3u8' % at[1], type='hls'), dict(one, url='https://v.redd.it/%s/DASHPlaylist.mpd' % at[1], type='dash')]}]}
+
+
 class Silent:
     def debug(self, m): pass
     def info(self, m): pass
@@ -207,6 +227,8 @@ def knows(yt_dlp, url):
 def read(yt_dlp, url, anything):
     if not outside(url):
         return {'ok': False, 'why': 'unknown', 'site': '', 'url': url}
+    if reddit_file(url):
+        return reddit_file(url)
     key, kind = knows(yt_dlp, url), ''
     if key is None:
         to, kind = leads_to(url)

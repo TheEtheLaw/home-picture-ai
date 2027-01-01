@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.4.1
+
+- Links: a video that comes as pictures of several kinds and its sound apart (Instagram, Facebook) is answered with the sharpest of each kind,
+  since not every TV plays each; one with no sound at all is no longer taken for a post without a video. Each video's picture is in the answer.
+  A video at Reddit's own store (v.redd.it) is answered by its lists.
+
 ## 1.4.0
 
 - The video behind a link that a phone sends to a TV (Home 4.74): a post on X, TikTok, Instagram, Reddit, Facebook or some 1,700 other sites, as
